@@ -207,3 +207,6 @@
 - [2026-12-11_16-21-46_verify-mkv-worklog.md](2026-12-11_16-21-46_verify-mkv-worklog.md) — verified MKV release documentation
 
 - [2026-12-11_16-23-11_publish-source-and-worklogs.md](2026-12-11_16-23-11_publish-source-and-worklogs.md) — Git publication of the current source and worklogs
+
+
+- [Dependency security review](2026-12-11_16-23-30_dependency-security-review.md) — advisory triage and runtime/dependency follow-ups.
