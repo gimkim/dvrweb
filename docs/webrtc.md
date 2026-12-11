@@ -8,8 +8,10 @@ One FFmpeg camera reader still handles recording and existing previews. Its addi
 
 ## Installation and network
 
-Place the official Windows amd64 MediaMTX executable beside configured FFmpeg, normally `C:\Users\tatsa\web-tools\mediamtx.exe`. It is owned/restarted by the web process and Windows Job Object. Version1.21.1 archive:
-https://github.com/bluenviron/mediamtx/releases/download/v1.21.1/mediamtx_v1.21.1_windows_amd64.zip
+Place the official Windows amd64 MediaMTX executable beside configured FFmpeg, normally `C:\Users\tatsa\web-tools\mediamtx.exe`. It is owned and restarted by the web process and Windows Job Object. Use MediaMTX 1.22.0 and FFmpeg/FFprobe 9.1 for the NAS security update.
+
+- [MediaMTX 1.22.0 Windows amd64 release](https://github.com/bluenviron/mediamtx/releases/tag/v1.22.0)
+- [FFmpeg 9.1 Windows full build](https://github.com/GyanD/codexffmpeg/releases/tag/9.1)
 
 Published archive SHA256: `faa97974861eb75a68b5aa326c78e7e7a6f670b5ef191bace78e715130381f23`.
 Executable SHA256: `7de0b5c1060f716cc813c6fab302c938f1fe7faccbd92eba6567f3bf18c9054e`.

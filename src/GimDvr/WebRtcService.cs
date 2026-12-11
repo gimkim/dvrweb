@@ -16,7 +16,7 @@ public sealed class WebRtcService(Store store,MediaService media,Paths paths,ILo
     Process? gateway;
     string? lastGatewayWarning;
     public object Status()=>new{ready,activeSessions=sessions.Count};
-    void PublishStatus(){try{var file=Path.Combine(paths.Runtime,"webrtc-state.json");File.WriteAllText(file+".tmp",JsonSerializer.Serialize(new{updated=DateTimeOffset.UtcNow,ready,activeSessions=sessions.Count,version="1.21.1",processId=gateway?.Id,lastGatewayWarning}));File.Move(file+".tmp",file,true);}catch(IOException){}}
+    void PublishStatus(){try{var file=Path.Combine(paths.Runtime,"webrtc-state.json");File.WriteAllText(file+".tmp",JsonSerializer.Serialize(new{updated=DateTimeOffset.UtcNow,ready,activeSessions=sessions.Count,version="1.22.0",processId=gateway?.Id,lastGatewayWarning}));File.Move(file+".tmp",file,true);}catch(IOException){}}
     sealed class Session(string user,string stamp,string camera,int port,Uri upstream){public string User=user,Stamp=stamp,Camera=camera;public int Port=port;public Uri Upstream=upstream;public long Seen=Environment.TickCount64;}
     public static bool ValidOffer(string? sdp)=>sdp is {Length:>0 and <=100000}&&sdp.StartsWith("v=0")&&sdp.Contains("m=video ")&&sdp.Contains("a=recvonly")&&!sdp.Contains("a=sendonly")&&!sdp.Contains("a=sendrecv");
     public static Uri SessionLocation(string camera,Uri? location){

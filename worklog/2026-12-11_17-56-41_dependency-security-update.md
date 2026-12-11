@@ -1,0 +1,8 @@
+# GimDVR dependency security update
+
+Logged at 17:56:41 ICT on December 11, 2026. The user requested dependency updates, build, redeployment on the Windows NAS, and Git publication for the four NAS applications.
+
+- Updated the web project's Microsoft.Data.Sqlite.Core to 10.0.16, SQLite provider configuration to 3.0.5, and native SourceGear SQLite to 3.55.0. Used the current source branch after comparing it with the live 1.14.0 build and confirming the active static assets matched apart from newline encoding. Updated the version reported in WebRTC diagnostics and the tool links in `docs/webrtc.md`.
+- Published the framework-dependent win-x64 web app with SDK 10.0.405. All 80 core fixture checks passed. The in-memory SQLite probe loaded 3.55.0 and executed a write and read. Integrity-checked vendor archives supplied FFmpeg and FFprobe 9.1 (Gyan full build) and MediaMTX 1.22.0 (Windows amd64).
+- With FFmpeg 9.1, the synthetic H.264/G.711 MOV-to-MKV copy and JPEG thumbnail passed. The existing stream harness passed the frame, packet timing, and playback checks before failing at the legacy HTTP join fixture with no data available for the first packet. FFmpeg 9.0 reproduced the same fixture failure. No production browser or device was exercised.
+- Deployed the binaries, runtime manifests, SQLite DLL, and native media tools. The deployment hash-verified copies and preserved configuration, the signed Android package, site assets, and external state. Saved closed database and executable backups in `web-data/backups/dependency-security-20261211-175652`. After the IIS pool started, the MediaMTX 1.22.0 gateway reported ready and three recording workers reported fresh active recording state. A manual playback check was outside this session.

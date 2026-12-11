@@ -210,3 +210,5 @@
 
 
 - [Dependency security review](2026-12-11_16-23-30_dependency-security-review.md) — advisory triage and runtime/dependency follow-ups.
+
+- [Dependency security update](2026-12-11_17-56-41_dependency-security-update.md) - SQLite, FFmpeg, and MediaMTX servicing.
