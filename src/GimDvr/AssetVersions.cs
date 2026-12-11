@@ -30,7 +30,11 @@ public sealed class AssetVersions(IWebHostEnvironment environment)
         using var stream=environment.WebRootFileProvider.GetFileInfo("index.html").CreateReadStream();
         using var reader=new StreamReader(stream);var html=await reader.ReadToEndAsync(ct);
         html=Regex.Replace(html,"(?<attr>\\b(?:src|href|poster))=\"(?<url>[^\"]+)\"",m=>$"{m.Groups["attr"].Value}=\"{System.Net.WebUtility.HtmlEncode(Url(System.Net.WebUtility.HtmlDecode(m.Groups["url"].Value)))}\"");
+        return html.Replace("<head>","<head><script src=\"asset-versions.js\"></script>");
+    }
+    public string Script()
+    {
         var dynamicAssets=JsonSerializer.Serialize(new Dictionary<string,string>{{"talk-worklet.js",Url("talk-worklet.js")}});
-        return html.Replace("<head>","<head><script>window.assetUrl=u=>("+dynamicAssets+")[u]||u;</script>");
+        return "window.assetUrl=u=>("+dynamicAssets+")[u]||u;";
     }
 }

@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.RateLimiting;
 var builder=WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<Paths>();
 builder.Services.AddSingleton<AssetVersions>();
+builder.Services.AddSingleton<RecordingPlayback>();
 builder.Services.AddHttpsRedirection(o=>o.HttpsPort=443);
 var paths=new Paths(builder.Configuration,builder.Environment);
 builder.Configuration.AddJsonFile(Path.Combine(paths.Data,"live-clock.json"),optional:true,reloadOnChange:false);
@@ -18,9 +19,12 @@ Directory.CreateDirectory(paths.Data);
 builder.Services.AddDataProtection().SetApplicationName("GimDvr").PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(paths.Data,"keys")));
 builder.Services.AddSingleton<Store>();builder.Services.AddSingleton<CameraNetworkDiscovery>();builder.Services.AddSingleton<CameraClient>();
 builder.Services.AddSingleton<PtzService>();builder.Services.AddHostedService(sp=>sp.GetRequiredService<PtzService>());
+// Keep the local publisher reachable until the recorder has finalized its last segments.
+builder.Services.AddSingleton<WebRtcService>();builder.Services.AddHostedService(sp=>sp.GetRequiredService<WebRtcService>());
 builder.Services.AddSingleton<MediaService>();builder.Services.AddHostedService(sp=>sp.GetRequiredService<MediaService>());
 builder.Services.AddHostedService<DetectionService>();
-builder.Services.AddSingleton<WebRtcService>();builder.Services.AddHostedService(sp=>sp.GetRequiredService<WebRtcService>());
+builder.Services.AddSingleton<RecordingExportService>();builder.Services.AddHostedService(sp=>sp.GetRequiredService<RecordingExportService>());
+builder.Services.AddSingleton<ICameraTalkTransportFactory,VstarcamTalkTransportFactory>();builder.Services.AddSingleton<TalkSessionLimits>();builder.Services.AddSingleton<CameraTalkService>();
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o=>
 {
     o.Cookie.Name="GimDvr.Session";o.Cookie.Path=builder.Configuration["Dvr:PathBase"]??"/gimdvr";o.Cookie.HttpOnly=true;o.Cookie.SameSite=SameSiteMode.Strict;o.Cookie.SecurePolicy=builder.Environment.IsDevelopment()?CookieSecurePolicy.SameAsRequest:CookieSecurePolicy.Always;
@@ -94,7 +98,8 @@ app.Use(async(ctx,next)=>
 var staticTypes=new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
 staticTypes.Mappings[".apk"]="application/vnd.android.package-archive";
 app.UseStaticFiles(new StaticFileOptions{ContentTypeProvider=staticTypes,OnPrepareResponse=ctx=>ctx.Context.Response.Headers.CacheControl="no-cache"});app.UseRouting();app.UseRateLimiter();app.UseAuthentication();app.UseAuthorization();app.UseWebSockets();
-app.MapGet("/health",()=>Results.Ok(new{status="ok",app="GimDvr",version="1.11.1"}));
+app.MapGet("/asset-versions.js",(AssetVersions assets,HttpContext context)=>{context.Response.Headers.CacheControl="no-store";return Results.Content(assets.Script(),"application/javascript; charset=utf-8");});
+app.MapGet("/health",()=>Results.Ok(new{status="ok",app="GimDvr",version="1.14.0"}));
 app.MapPost("/api/login",async(LoginInput input,HttpContext ctx,Store store)=>
 {
     if(input.Username.Length>64)return Results.BadRequest(new{error="ข้อมูลไม่ถูกต้อง"});
@@ -104,10 +109,16 @@ app.MapPost("/api/login",async(LoginInput input,HttpContext ctx,Store store)=>
     var valid=user is not null&&user.Enabled&&Store.Verify(input.Password,user.Hash);store.LoginResult(key,valid);
     if(!valid)return Results.Json(new{error="ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง"},statusCode:401);
     var claims=new[]{new Claim(ClaimTypes.NameIdentifier,user!.Id),new Claim(ClaimTypes.Name,user.Username),new Claim(ClaimTypes.Role,user.Role),new Claim("stamp",user.Stamp)};
-    await ctx.SignInAsync(new ClaimsPrincipal(new ClaimsIdentity(claims,CookieAuthenticationDefaults.AuthenticationScheme)),new AuthenticationProperties{IsPersistent=true,AllowRefresh=true,ExpiresUtc=input.RememberDevice?DateTimeOffset.UtcNow.AddYears(10):null});
+    var principal=new ClaimsPrincipal(new ClaimsIdentity(claims,CookieAuthenticationDefaults.AuthenticationScheme));
+    await ctx.SignInAsync(input.RememberDevice?RememberedSession.Principal(principal):principal,input.RememberDevice?RememberedSession.Properties():new AuthenticationProperties{IsPersistent=true,AllowRefresh=true});
     store.Audit(user.Username,"login",ctx.Connection.RemoteIpAddress?.ToString()??"");return Results.Ok(new{user.Username,user.Role});
 }).RequireRateLimiting("login");
 app.MapPost("/api/logout",async(HttpContext ctx)=>{await ctx.SignOutAsync();return Results.Ok();}).RequireAuthorization();
+app.MapPost("/api/session/remember",async(HttpContext ctx)=>
+{
+    if(!RememberedSession.IsRemembered(ctx.User))await ctx.SignInAsync(RememberedSession.Principal(ctx.User),RememberedSession.Properties());
+    return Results.NoContent();
+}).RequireAuthorization();
 app.MapGet("/api/me",(HttpContext ctx)=>new{id=ctx.User.FindFirstValue(ClaimTypes.NameIdentifier),username=ctx.User.Identity!.Name,role=ctx.User.FindFirstValue(ClaimTypes.Role)}).RequireAuthorization();
 app.MapPost("/api/password",(PasswordChange input,HttpContext ctx,Store store)=>
 {
@@ -138,11 +149,7 @@ app.MapPost("/api/cameras/{id}/ptz",(string id,PtzInput input,Store s,PtzService
     var c=s.Camera(id);if(!c.Enabled||c.Driver!="vstarcam")return Results.BadRequest(new{error="กล้องไม่พร้อมควบคุม"});
     return ptz.Set(c,ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!,input)?Results.Ok(new{accepted=true}):Results.Conflict(new{error="การกดสิ้นสุดแล้วหรือมีผู้ควบคุมกล้องอยู่"});
 }).RequireAuthorization("control");
-app.MapGet("/api/cameras/{id}/talk-capability",(string id,Store s)=>
-{
-    var camera=s.Camera(id);
-    return Results.Ok(new{supported=false,reason=camera.Driver=="vstarcam"?"ยังส่งเสียงออกลำโพงผ่านเว็บไม่ได้: กล้องชุดนี้ไม่ประกาศ RTSP audio backchannel และต้องใช้โปรโตคอลเสียงเฉพาะ VStarcam":"ยังไม่มีไดรเวอร์ส่งเสียงย้อนกลับสำหรับกล้องนี้"});
-}).RequireAuthorization("control");
+app.MapCameraTalk();
 app.MapPost("/api/cameras/{id}/webrtc",async(string id,WebRtcOffer offer,Store s,WebRtcService rtc,HttpContext ctx)=>{
     var camera=s.Camera(id);if(!camera.Enabled)return Results.NotFound();
     return Results.Ok(await rtc.Create(camera,offer.Sdp,ctx.User,ctx.RequestAborted));
@@ -168,11 +175,16 @@ app.MapGet("/api/recording-range",(string? camera,DateTimeOffset? from,DateTimeO
 {
     if(string.IsNullOrWhiteSpace(camera)||from is null||to is null||to<=from||offset is <0)return Results.BadRequest(new{error="เลือกกล้องและช่วงเวลาเริ่มก่อนเวลาสิ้นสุด"});
     s.Camera(camera);
-    return Results.Ok(s.WithDetection(s.RecordingRange(camera,from.Value,to.Value,offset??0)).Select(r=>new{r.Id,r.CameraId,r.CameraName,r.Start,r.Duration,r.Bytes,r.Detection}));
+    return Results.Ok(s.WithDetection(s.RecordingRange(camera,from.Value,to.Value,offset??0)).Select(r=>new{r.Id,r.CameraId,r.CameraName,r.Start,r.Duration,r.Bytes,r.Detection,format=RecordingPlayback.Extension(r)}));
 }).RequireAuthorization();
-app.MapGet("/api/recordings",(string? camera,DateTimeOffset? from,DateTimeOffset? to,int? limit,Store s)=>s.WithDetection(s.Recordings(camera,from,to,Math.Clamp(limit??500,1,2000))).Select(r=>new{r.Id,r.CameraId,r.CameraName,r.Start,r.Duration,r.Bytes,r.Detection})).RequireAuthorization();
-app.MapGet("/api/recordings/{id}/download",(string id,Store s)=>{var r=s.Recording(id);return File.Exists(r.Path)?Results.File(r.Path,"video/mp4",fileDownloadName:$"recording-{r.Start:yyyyMMdd-HHmmss}.mp4",enableRangeProcessing:true):Results.NotFound();}).RequireAuthorization();
-app.MapGet("/api/recordings/{id}/video",(string id,Store s)=>{var r=s.Recording(id);return File.Exists(r.Path)?Results.File(r.Path,"video/mp4",enableRangeProcessing:true):Results.NotFound();}).RequireAuthorization();
+app.MapGet("/api/recordings",(string? camera,DateTimeOffset? from,DateTimeOffset? to,int? limit,Store s)=>s.WithDetection(s.Recordings(camera,from,to,Math.Clamp(limit??500,1,2000))).Select(r=>new{r.Id,r.CameraId,r.CameraName,r.Start,r.Duration,r.Bytes,r.Detection,format=RecordingPlayback.Extension(r)})).RequireAuthorization();
+app.MapPost("/api/recording-exports",(RecordingExportInput input,RecordingExportService exports,HttpContext ctx)=>Results.Ok(exports.Create(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!,input))).RequireAuthorization();
+app.MapGet("/api/recording-exports/{id}",(string id,RecordingExportService exports,HttpContext ctx)=>exports.Get(id,ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!)).RequireAuthorization();
+app.MapDelete("/api/recording-exports/{id}",(string id,RecordingExportService exports,HttpContext ctx)=>{exports.Cancel(id,ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!);return Results.NoContent();}).RequireAuthorization();
+app.MapGet("/api/recording-exports/{id}/download",(string id,RecordingExportService exports,HttpContext ctx)=>Results.File(exports.Open(id,ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)!),"video/x-matroska",fileDownloadName:$"GimDVR-{id}.mkv",enableRangeProcessing:true)).RequireAuthorization();
+app.MapGet("/api/recordings/{id}/download",(string id,Store s)=>{var r=s.Recording(id);return File.Exists(r.Path)?Results.File(r.Path,RecordingPlayback.Mime(r),fileDownloadName:$"recording-{r.Start:yyyyMMdd-HHmmss}.{RecordingPlayback.Extension(r)}",enableRangeProcessing:true):Results.NotFound();}).RequireAuthorization();
+app.MapGet("/api/recordings/{id}/video",(string id,Store s,RecordingPlayback playback,HttpContext ctx)=>playback.Video(s.Recording(id),ctx.RequestAborted)).RequireAuthorization();
+app.MapGet("/api/recordings/{id}/audio",(string id,Store s,RecordingPlayback playback,HttpContext ctx)=>playback.Audio(s.Recording(id),ctx.RequestAborted)).RequireAuthorization();
 app.MapGet("/api/users",(Store s)=>s.Users().Select(u=>new{u.Id,u.Username,u.Role,u.Enabled})).RequireAuthorization("admin");
 app.MapPost("/api/users",(UserInput input,Store s,HttpContext ctx)=>{var u=s.SaveUser(null,input);s.Audit(ctx.User.Identity!.Name!,"user.create",u.Username);return Results.Ok(new{u.Id});}).RequireAuthorization("admin");
 app.MapPut("/api/users/{id}",(string id,UserInput input,Store s,HttpContext ctx)=>{if(!s.Users().Any(u=>u.Id==id))throw new KeyNotFoundException();var u=s.SaveUser(id,input);s.Audit(ctx.User.Identity!.Name!,"user.update",u.Username);return Results.Ok();}).RequireAuthorization("admin");

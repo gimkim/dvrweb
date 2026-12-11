@@ -11,8 +11,7 @@ public sealed class WebRtcService(Store store,MediaService media,Paths paths,ILo
     const string Origin="http://127.0.0.1:18889";
     readonly HttpClient http=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(25)};
     readonly ConcurrentDictionary<string,Session> sessions=new();
-    readonly Dictionary<string,int> registered=new();
-    readonly SemaphoreSlim gate=new(1),slots=new(64);
+    readonly SemaphoreSlim slots=new(64);
     volatile bool ready;
     Process? gateway;
     string? lastGatewayWarning;
@@ -36,27 +35,36 @@ public sealed class WebRtcService(Store store,MediaService media,Paths paths,ILo
             media.Watch(camera.Id);int? port=null;
             for(int i=0;i<80;i++){port=media.WebRtcPort(camera.Id);if(port is >0)break;await Task.Delay(100,ct);}
             if(port is not >0)throw new IOException("WebRTC source unavailable");
-            await gate.WaitAsync(ct);
-            try{
-                if(!registered.TryGetValue(camera.Id,out var current)||current!=port){
-                    var method=current>0?HttpMethod.Patch:HttpMethod.Post;
-                    var action=current>0?"patch":"add";
-                    using var request=new HttpRequestMessage(method,$"http://127.0.0.1:19997/v3/config/paths/{action}/{Uri.EscapeDataString(camera.Id)}"){
-                        Content=JsonContent.Create(new{source=$"udp+mpegts://127.0.0.1:{port}",sourceOnDemand=true,sourceOnDemandStartTimeout="15s",sourceOnDemandCloseAfter="2s"})};
-                    using var result=await http.SendAsync(request,ct);result.EnsureSuccessStatusCode();registered[camera.Id]=port.Value;
+            var path = "camera-" + port.Value;
+            // The publisher may still be opening its RTSP connection after the recorder reports its PID.
+            bool audio = false;
+            for (var i = 0; ; i++)
+            {
+                using var source = await http.GetAsync($"http://127.0.0.1:19997/v3/paths/get/{path}", ct);
+                if (source.IsSuccessStatusCode)
+                {
+                    using var status = JsonDocument.Parse(await source.Content.ReadAsStringAsync(ct));
+                    if (status.RootElement.GetProperty("ready").GetBoolean())
+                    {
+                        audio = status.RootElement.GetProperty("tracks").EnumerateArray()
+                            .Any(track => track.GetString() is "G711" or "Opus");
+                        break;
+                    }
                 }
-            }finally{gate.Release();}
+                if (i >= 49) throw new IOException("WebRTC publisher not ready");
+                await Task.Delay(100, ct);
+            }
             // Do not cancel the upstream POST after it creates a session: always capture Location for cleanup.
             using var offer=new StringContent(sdp,Encoding.UTF8,"application/sdp");
-            using var response=await http.PostAsync(Origin+"/"+Uri.EscapeDataString(camera.Id)+"/whep",offer);
+            using var response=await http.PostAsync(Origin+"/"+path+"/whep",offer);
             if(response.StatusCode!=HttpStatusCode.Created)throw new IOException("WebRTC negotiation failed");
-            upstream=SessionLocation(camera.Id,response.Headers.Location);
+            upstream=SessionLocation(path,response.Headers.Location);
             var answer=await response.Content.ReadAsStringAsync(ct);
             if(answer.Length>100000||!answer.StartsWith("v=0"))throw new IOException("Invalid WebRTC answer");
             ct.ThrowIfCancellationRequested();var id=Guid.NewGuid().ToString("N");
             sessions[id]=new(user.FindFirstValue(ClaimTypes.NameIdentifier)!,user.FindFirstValue("stamp")!,camera.Id,port.Value,upstream);saved=true;
             log.LogInformation("WebRTC session opened for camera {Camera}; active={Count}",camera.Id,sessions.Count);
-            return new{session=id,sdp=answer};
+            return new{session=id,sdp=answer,audio};
         }finally{if(!saved){if(upstream is not null)await Delete(upstream);slots.Release();}}
     }
     public bool Touch(string id,ClaimsPrincipal user){if(!sessions.TryGetValue(id,out var s)||s.User!=user.FindFirstValue(ClaimTypes.NameIdentifier)||s.Stamp!=user.FindFirstValue("stamp"))return false;Interlocked.Exchange(ref s.Seen,Environment.TickCount64);return true;}
@@ -68,15 +76,14 @@ public sealed class WebRtcService(Store store,MediaService media,Paths paths,ILo
         if(!File.Exists(exe)){log.LogWarning("WebRTC gateway binary missing; live playback unavailable");return;}
         Directory.CreateDirectory(paths.Runtime);var config=Path.Combine(paths.Runtime,"mediamtx.json");
         await File.WriteAllTextAsync(config,JsonSerializer.Serialize(new{
-            logLevel="warn",logDestinations=new[]{"stdout"},udpReadBufferSize=4194304,writeQueueSize=2048,api=true,apiAddress="127.0.0.1:19997",rtsp=false,rtmp=false,hls=false,srt=false,moq=false,
+            logLevel="warn",logDestinations=new[]{"stdout"},udpReadBufferSize=4194304,writeQueueSize=2048,api=true,apiAddress="127.0.0.1:19997",rtsp=true,rtspAddress=$"127.0.0.1:{MediaService.GatewayRtspPort}",rtspTransports=new[]{"tcp"},rtmp=false,hls=false,srt=false,moq=false,
             webrtc=true,webrtcAddress="127.0.0.1:18889",webrtcLocalUDPAddress=":8189",webrtcLocalTCPAddress=":8189",webrtcIPsFromInterfaces=true,webrtcAdditionalHosts=new[]{"gimgim.ddns.net"},
-            authInternalUsers=new[]{new{user="any",pass="",ips=new[]{"127.0.0.1"},permissions=new[]{new{action="read",path=""},new{action="api",path=""}}}},paths=new Dictionary<string,object>()}),ct);
+            authInternalUsers=new[]{new{user="any",pass="",ips=new[]{"127.0.0.1"},permissions=new[]{new{action="read",path=""},new{action="api",path=""},new{action="publish",path="~^camera-[0-9]+$"}}}},paths=new Dictionary<string,object>{{"~^camera-[0-9]+$",new {}}}}),ct);
         while(!ct.IsCancellationRequested){
             using var process=new Process{StartInfo=new(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true}};IDisposable? job=null;
             try{
                 process.StartInfo.ArgumentList.Add(config);process.Start();gateway=process;job=ProcessJob.Attach(process);
                 process.OutputDataReceived+=(_,e)=>{if(e.Data is not null){lastGatewayWarning=System.Text.RegularExpressions.Regex.Replace(e.Data.Length>512?e.Data[..512]:e.Data,@"[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}","[id]");log.LogWarning("WebRTC gateway reported a warning");}};process.ErrorDataReceived+=(_,e)=>{if(e.Data is not null)log.LogWarning("WebRTC gateway reported an error");};process.BeginOutputReadLine();process.BeginErrorReadLine();
-                await gate.WaitAsync(ct);try{registered.Clear();}finally{gate.Release();}
                 for(int i=0;i<30&&!process.HasExited;i++){try{using var r=await http.GetAsync("http://127.0.0.1:19997/v3/config/global/get",ct);if(r.IsSuccessStatusCode){ready=true;break;}}catch(HttpRequestException){}await Task.Delay(200,ct);}
                 log.LogInformation("WebRTC gateway ready={Ready}",ready);
                 while(!process.HasExited&&!ct.IsCancellationRequested){

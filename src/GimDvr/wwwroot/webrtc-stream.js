@@ -16,11 +16,13 @@ function startLiveStream(video,id,onStatus){
 }
 function startWebRtcAttempt(video,id,onStatus,onFailure){
  let stopped=false,failed=false,pc=null,session=null,timer=null,heartbeat=null,checking=false,lastFrameAt=Date.now(),lastFrames=0,frameRequest=null,firstFrameMs=null;
+ let received=null,audioExpected=null;
  const begin=Date.now();const trace=(stage,detail='')=>{video.dataset.rtcStage=stage;video.dataset.rtcElapsedMs=String(Date.now()-begin);video.dataset.rtcDetail=detail;console.info('[GimDVR WebRTC]',id,stage,Date.now()-begin,detail);};
  const controller=new AbortController();
  const endpoint='api/webrtc/';
  const release=token=>fetch(endpoint+encodeURIComponent(token),{method:'DELETE',headers:{'X-DVR-Request':'1'},keepalive:true}).catch(()=>{});
- function cleanup(){if(frameRequest!==null)video.cancelVideoFrameCallback?.(frameRequest);clearTimeout(timer);clearInterval(heartbeat);if(pc){pc.ontrack=pc.onconnectionstatechange=null;pc.close();pc=null;}video.srcObject=null;if(session){release(session);session=null;}}
+ const audioState=value=>{video.dataset.audioAvailable=value;video.dispatchEvent?.(new Event('gimdvraudiochange'));};
+ function cleanup(){if(frameRequest!==null)video.cancelVideoFrameCallback?.(frameRequest);clearTimeout(timer);clearInterval(heartbeat);if(pc){pc.ontrack=pc.onconnectionstatechange=null;pc.close();pc=null;}received?.getTracks().forEach(track=>track.stop?.());received=null;video.srcObject=null;if(session){release(session);session=null;}}
  function failStream(reason='startup-timeout'){if(stopped||failed)return;failed=true;trace('error',String(reason));controller.abort();cleanup();video.dataset.transport='webrtc';video.dataset.starting='false';onStatus(reason==='unsupported-codec'?'อุปกรณ์นี้ไม่รองรับวิดีโอผ่าน WebRTC':/^(offer-http-|lease-http-)(401|403)$/.test(reason)?'ไม่มีสิทธิ์ดูภาพสด กรุณาเข้าสู่ระบบใหม่':'กำลังเชื่อมต่อใหม่');onFailure(String(reason));}
  async function negotiate(){
   if(typeof RTCPeerConnection==='undefined'){failStream('unsupported-codec');return;}
@@ -32,8 +34,12 @@ function startWebRtcAttempt(video,id,onStatus,onFailure){
    const codecs=typeof RTCRtpReceiver!=='undefined'?RTCRtpReceiver.getCapabilities('video')?.codecs:null;
    if(!codecs||!receiver.setCodecPreferences){failStream('unsupported-codec');return;}
    if(codecs&&receiver.setCodecPreferences){const compatible=codecs.filter(c=>c.mimeType.toLowerCase()==='video/h264');if(!compatible.length){failStream('unsupported-codec');return;}receiver.setCodecPreferences(compatible);}
-   video.muted=true;video.playbackRate=1;video.dataset.transport='webrtc';
-   peer.ontrack=e=>{if(stopped||failed)return;video.srcObject=new MediaStream([e.track]);frameRequest=video.requestVideoFrameCallback?.(()=>{if(stopped||failed)return;firstFrameMs=Date.now()-begin;lastFrameAt=Date.now();clearTimeout(timer);trace('first-frame');});video.play().catch(()=>{});};
+   const audioCodecs=RTCRtpReceiver.getCapabilities('audio')?.codecs||[];
+   // Keep the default audio list: MediaMTX uses PCMU silence for video-only sources.
+   if(audioCodecs.length){const audio=peer.addTransceiver('audio',{direction:'recvonly'});try{if('jitterBufferTarget' in audio.receiver)audio.receiver.jitterBufferTarget=400;}catch{}}
+   audioState(audioCodecs.length?'pending':'false');video.muted=video.dataset.listening!=='true';video.playbackRate=1;video.dataset.transport='webrtc';
+   received=new MediaStream();video.srcObject=received;
+   peer.ontrack=e=>{if(stopped||failed)return;if(!received.getTracks().includes(e.track))received.addTrack(e.track);if(e.track.kind==='audio'&&audioExpected!==false)audioState('true');if(e.track.kind==='video')frameRequest=video.requestVideoFrameCallback?.(()=>{if(stopped||failed)return;firstFrameMs=Date.now()-begin;lastFrameAt=Date.now();clearTimeout(timer);trace('first-frame');});video.play().catch(()=>{});};
    peer.onconnectionstatechange=()=>{trace('peer',peer.connectionState);if(peer.connectionState==='connected'){clearTimeout(timer);timer=setTimeout(()=>failStream('no-decoded-frames'),10000);}if(peer.connectionState==='failed'||peer.connectionState==='closed')failStream('peer-'+peer.connectionState);};
    timer=setTimeout(()=>failStream('offer-timeout'),18000);
    await peer.setLocalDescription(await peer.createOffer());
@@ -48,7 +54,9 @@ function startWebRtcAttempt(video,id,onStatus,onFailure){
    trace('answer');clearTimeout(timer);timer=setTimeout(()=>failStream('ice-timeout'),4000);
    const result=await response.json();
    if(stopped||failed){if(result.session)release(result.session);return;}
-   session=result.session;await peer.setRemoteDescription({type:'answer',sdp:result.sdp});
+   session=result.session;
+   const audioSection=result.sdp.split(/(?=m=)/).find(section=>section.startsWith('m=audio '));audioExpected=result.audio!==false&&!!audioSection&&!/^m=audio 0\b/.test(audioSection)&&!/\ba=inactive\b/.test(audioSection)&&(result.audio===true||/a=rtpmap:\d+ opus\/48000/i.test(audioSection));if(!audioExpected)audioState('false');
+   await peer.setRemoteDescription({type:'answer',sdp:result.sdp});
    lastFrameAt=Date.now();
    heartbeat=setInterval(async()=>{
     if(checking||stopped||failed)return;checking=true;

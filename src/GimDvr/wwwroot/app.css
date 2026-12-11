@@ -55,6 +55,7 @@ html:has(.app-fullscreen),body:has(.app-fullscreen){overflow:hidden}
 @media(max-width:650px){.recording-stamp{display:block;line-height:1.3}.recording-stamp small{display:block;font-size:10px}.recording-row{gap:6px;padding:5px 0}.recording-results .recording-row button{min-height:44px}.recording-panel>p.muted{font-size:11px;margin:8px 0}#recordingFilter .toolbar{gap:8px}#recordingTimes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#recordingTimes label{font-size:12px}#recordingTimes input{width:100%;font-size:12px;padding:7px 3px}}
 
 .recording-row[hidden]{display:none}.recording-download{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:44px;padding:6px 10px;border:1px solid var(--border,#34464d);border-radius:8px;text-decoration:none;flex-shrink:0;box-sizing:border-box}.recording-download svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.recording-summary .check{display:inline-flex;align-items:center;gap:5px}.recording-summary .check input{width:auto}
+.recording-export-link{display:inline-flex;align-items:center;min-height:44px;padding:6px 12px;border:1px solid var(--border);border-radius:8px;text-decoration:none}.recording-export-link[hidden]{display:none}#recordingExportStatus{overflow-wrap:anywhere}
 
 #recordingTimes[hidden],#recordingTimeHint[hidden],#recordingList[hidden]{display:none}
 
@@ -67,3 +68,9 @@ html:has(.app-fullscreen),body:has(.app-fullscreen){overflow:hidden}
 .live-starting-ring{width:42px;height:42px;border:3px solid #31433d;border-top-color:var(--mint);border-radius:50%;animation:live-starting-spin 1s linear infinite}
 @keyframes live-starting-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.live-starting-ring{animation:none;border-color:var(--mint);border-right-color:transparent}}
+
+/* Detection filters belong to the time search controls, available before results. */
+.recording-detection-filters{display:grid;gap:6px;align-self:center}.recording-detection-filters>div{display:flex;align-items:center;gap:14px}#recordingFilter .recording-detection-filters .check{min-width:0;width:auto;flex:none;min-height:36px;gap:5px;white-space:nowrap}#recordingFilter .recording-detection-filters input{width:17px;padding:0;flex-shrink:0}.recording-detection-filters>small{font-size:11px}
+@media(max-width:650px){.recording-detection-filters{grid-column:1/-1}#recordingTimes .recording-detection-filters input{width:17px;padding:0}#recordingFilter .recording-detection-filters .check{min-height:44px}}
+
+.live-listen{width:44px;height:44px;padding:9px;display:grid;place-items:center;background:#10191ee8;border-color:#687981}.live-listen[aria-pressed=true]{color:var(--mint);border-color:var(--mint)}.live-listen:focus-visible{outline:2px solid var(--mint);outline-offset:2px}.camera-bottom .live-listen{width:36px;height:36px;padding:6px}.camera-card[data-viewing=false] .live-listen{display:none}.camera-talk-control{display:grid;gap:8px;margin-top:14px}.camera-talk-control button[aria-pressed=true]{background:#713d3d;border-color:#e99e98}.camera-talk-control small{line-height:1.5}

@@ -107,7 +107,7 @@ if(args.Length>0)
  var clips=store.Recordings("fixture").OrderBy(r=>r.Start).ToList();
  Check(clips.Count==3,"segmentation indexes 3 finalized files for 125 seconds");
  Check(Math.Abs(clips[0].Duration-60)<1.2&&Math.Abs(clips[1].Duration-60)<0.2&&clips[2].Duration<6,"one-minute segments within first keyframe/audio offset and short final tail");
- Check(clips.All(r=>File.Exists(r.Path)&&r.Bytes>0),"catalog paths refer to completed media");
+ Check(clips.All(r=>File.Exists(r.Path)&&r.Bytes>0&&Path.GetExtension(r.Path)==".mkv")&&!Directory.GetFiles(folder,"*.capture.mov").Any(),"catalog indexes finalized MKVs and removes staging only after insert");
  typeof(MediaService).GetMethod("IndexCompleted",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(media,null);
  Check(store.Recordings("fixture").Count==3,"indexing is idempotent");
 }
@@ -141,10 +141,9 @@ if(OperatingSystem.IsWindows())
  for(int i=0;i<25;i++)recorder.Watch(cam.Id,true);
  await Task.Delay(2200);
  Check(Pid(recorder)==pid,"25 viewers reuse the recording process");
- var encoderPid=JsonSerializer.SerializeToElement(recorder.Status(cam.Id)).GetProperty("encoderProcessId").GetInt32();
  for(int i=0;i<25;i++)recorder.Watch(cam.Id,true);
  await Task.Delay(500);
- Check(JsonSerializer.SerializeToElement(recorder.Status(cam.Id)).GetProperty("encoderProcessId").GetInt32()==encoderPid,"25 viewers share one live encoder");
+ Check(JsonSerializer.SerializeToElement(recorder.Status(cam.Id)).GetProperty("encoderProcessId").ValueKind==JsonValueKind.Null,"25 focused viewers do not start a legacy encoder");
  var proxyConfig=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["Dvr:DataRoot"]=paths.Data,["Dvr:MediaOwner"]="worker",["Dvr:Ffmpeg"]="must-not-execute"}).Build();
  var proxy=new MediaService(store,new CameraClient(store),new Paths(proxyConfig,new Env(root)),NullLogger<MediaService>.Instance);
  await proxy.StartAsync(CancellationToken.None);proxy.Watch(cam.Id,true);await Task.Delay(100);
@@ -153,7 +152,7 @@ if(OperatingSystem.IsWindows())
  await Task.Delay(2200);
  Check(Pid(recorder)==pid,"stopping web proxy leaves background recording process alive");
  for(int i=0;i<5;i++){recorder.Watch(cam.Id);await Task.Delay(1800);}
- Check(!JsonSerializer.SerializeToElement(recorder.Status(cam.Id)).GetProperty("encoding").GetBoolean(),"focus encoder stops despite ongoing overview watches");
+ Check(!JsonSerializer.SerializeToElement(recorder.Status(cam.Id)).GetProperty("encoding").GetBoolean(),"overview watches continue without encoding");
  Check(Pid(recorder)==pid,"recording reader survives viewer departure");
  await recorder.StopAsync(CancellationToken.None);
  Check(!JsonSerializer.SerializeToElement(recorder.Status(cam.Id)).GetProperty("running").GetBoolean(),"recorder shutdown closes owned process");
@@ -181,7 +180,11 @@ using(var provider=new PhysicalFileProvider(assetRoot))
  File.WriteAllText(Path.Combine(assetRoot,"app.js"),"changed-content");
  Check(versions.Url("app.js?v=manual&x=1#part")!=oldUrl,"asset content change changes URL without restart");
  var html=await versions.Index(CancellationToken.None);
- Check(html.Contains("app.js?v=")&&!html.Contains("v=manual")&&html.Contains("talk-worklet.js?v="),"HTML and dynamic worklet URLs are versioned");
+ var bootstrap=versions.Script();
+ Check(html.Contains("app.js?v=")&&!html.Contains("v=manual")&&bootstrap.Contains("talk-worklet.js?v="),"HTML and dynamic worklet URLs are versioned");
+ Check(html.Contains("<script src=\"asset-versions.js\"></script>")&&!html.Contains("<script>")&&html.IndexOf("asset-versions.js",StringComparison.Ordinal)<html.IndexOf("app.js",StringComparison.Ordinal),"dynamic asset bootstrap is external and ordered for script-src self CSP");
+ File.WriteAllText(Path.Combine(assetRoot,"talk-worklet.js"),"updated-worklet");
+ Check(versions.Script()!=bootstrap,"dynamic worklet content changes bootstrap version without restart");
  Check(versions.Url("https://example.org/app.js")=="https://example.org/app.js"&&versions.Url("#anchor")=="#anchor","external and anchor URLs remain intact");
 }
 var unknown=store.WithDetection(ranged).First();
@@ -210,8 +213,8 @@ Check(WebRtcService.ValidOffer("v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=recvo
 Check(!WebRtcService.ValidOffer("v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendrecv\r\n")&&!WebRtcService.ValidOffer(new string('x',100001)),"WebRTC publishing and oversized offers rejected");
 var secret=Guid.NewGuid().ToString();Check(WebRtcService.SessionLocation("a",new Uri("/a/whep/"+secret,UriKind.Relative)).Host=="127.0.0.1","WebRTC session location restricted to local gateway");
 foreach(var bad in new[]{"http://evil.invalid/a/whep/"+secret,"http://127.0.0.1:18889/b/whep/"+secret,"/a/whep/"+secret+"?x=1"}){bool rejected=false;try{WebRtcService.SessionLocation("a",new Uri(bad,UriKind.RelativeOrAbsolute));}catch(IOException){rejected=true;}Check(rejected,"WebRTC foreign or mismatched session location rejected");}
-Check(!MediaService.WebRtcRelayArguments(12345).Any(a=>a.Contains("setts"))&&!FragmentCache.Arguments().Any(a=>a.Contains("setts")),"both live outputs preserve input timing instead of forcing a frame rate");
-var relay=MediaService.WebRtcRelayArguments(12345);Check(relay.Contains("copy")&&relay.Contains("-an")&&relay[^1]=="udp://127.0.0.1:12345?pkt_size=1316"&&!relay.Contains("-i"),"WebRTC video-only copy relay adds no camera input or encoder");
+Check(!MediaService.WebRtcPublishArguments("camera-12345").Any(a=>a.Contains("setts"))&&!FragmentCache.Arguments().Any(a=>a.Contains("setts")),"both live outputs preserve input timing instead of forcing a frame rate");
+var relay=MediaService.WebRtcPublishArguments("camera-12345");Check(relay.Contains("copy")&&relay.Contains("0:a:0?")&&relay.Contains("rtsp")&&!relay.Contains("libopus")&&relay[^1]=="rtsp://127.0.0.1:18554/camera-12345"&&!relay.Contains("-i"),"WebRTC copies video with original optional audio from the same camera input");
 Check(MediaService.InputClockArguments(true).SequenceEqual(new[]{"-use_wallclock_as_timestamps","1"}),"arrival-clock opt-in replaces bad camera timestamps without encoding");
 Check(MediaService.InputClockArguments(false).SequenceEqual(new[]{"-fflags","+genpts"}),"unconfigured cameras retain original clock policy");
 for(int i=0;i<8;i++)store.AddRecording(new("parallel-"+i,"test","Test","parallel-"+i,DateTimeOffset.UtcNow.AddDays(2).AddSeconds(i),60,1));

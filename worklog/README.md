@@ -1,3 +1,7 @@
+## ดัชนีรวมย้อนหลัง 6 แชท (2026-11-12)
+
+ดู [worklog ระดับ sysdiag](../../worklog/README.md) และ [บันทึกรอบจัดเอกสาร](../../worklog/2026-11-12_04-30-04_six-chat-worklog-backfill.md) สำหรับประวัติทั้งหกแชทแยก turn รวม Windows และ N100 งาน GimDVR ครั้งต่อไปยังเก็บโฟลเดอร์นี้ได้ บันทึกเดิมด้านล่างคงไว้ รอบนี้ไม่มี deploy
+
 # Worklog index
 
 บันทึก GimDVR แยกหนึ่งไฟล์ต่อ session/request เวลา Asia/Bangkok (+07:00) อ่าน [agent notes](../AGENT_NOTES.md) และ [กติกา](../AGENTS.md) ใช้ [_template.md](_template.md) สำหรับไฟล์ใหม่
@@ -173,3 +177,33 @@
 - [2026-10-01_20-00-29_all-cameras-h264.md](2026-10-01_20-00-29_all-cameras-h264.md) — latest H2641080p choice; all3 source and completed recordings verified; shared player deployed
 
 - [2026-10-03_12-27-38_manual-fullscreen-controls.md](2026-10-03_12-27-38_manual-fullscreen-controls.md) — fullscreen/single view keeps controls hidden until explicitly opened; shared web/Android static deployment
+
+- [2026-10-19_23-20-41_recording-search-detection-filters.md](2026-10-19_23-20-41_recording-search-detection-filters.md) - Motion/Human beside date/time, selectable before results; shared web/Android assets deployed
+
+- [2026-10-25_02-15-08_recording-search-mkv-export.md](2026-10-25_02-15-08_recording-search-mkv-export.md) - 1.12.0 all-search MKV export, progress/cancel/owner auth, Android1.0.3; fixture checks and NAS file hashes passed
+
+- [2026-10-25_21-37-44_frontdoor-intermittent-offline.md](2026-10-25_21-37-44_frontdoor-intermittent-offline.md) - Frontdoor intermittent LAN outage; source evidence, bounded reboot attempt could not reach camera; no deployment or recovery
+
+- [2026-10-25_21-42-01_frontdoor-returned-verification.md](2026-10-25_21-42-01_frontdoor-returned-verification.md) - Frontdoor returned; same reader and H2641080p completed recordings verified; local-vs-NAS network evidence distinguished
+
+- [2026-10-25_21-51-36_frontdoor-choppy-ingest-reboot.md](2026-10-25_21-51-36_frontdoor-choppy-ingest-reboot.md) - Frontdoor ingest gaps up to5.25s; one acknowledged camera reboot, stutter and reconnects persist; AP diagnostics pending
+
+- [2026-11-10_17-01-27_eye4-browser-talk-listening.md](2026-11-10_17-01-27_eye4-browser-talk-listening.md) -1.13.0 browser talk via privateEye4 bridge, WebRTC listening and Android1.0.4; fixtures and deployment evidence
+
+- [2026-11-10_18-27-01_android-native-compact.md](2026-11-10_18-27-01_android-native-compact.md) - Android2.0.0 nativecompactUI/WebRTC/recordings/audio; signedAPK and scopeddistribution evidence
+
+- [2026-11-14_07-16-10_native-persistent-session.md](2026-11-14_07-16-10_native-persistent-session.md) — Android2.0.1/server1.13.1 remembered sessions until revoke/signout; policy/migration/persistence checks and deployment evidence
+
+- [2026-12-09_14-49-40_ffmpeg-process-cpu.md](2026-12-09_14-49-40_ffmpeg-process-cpu.md) — NAS FFmpeg readers, detection jobs and CPU measurement boundary
+
+- [2026-12-09_14-56-15_camera-audio-mkv-copy.md](2026-12-09_14-56-15_camera-audio-mkv-copy.md) — camera G.711, live/recording audio conversion and byte-identical MKV fixture
+
+- [2026-12-09_15-11-56_camera-audio-stream-copy.md](2026-12-09_15-11-56_camera-audio-stream-copy.md) — original audio for WebRTC and MKV plus local G.711 playback
+
+- [2026-12-09_15-20-55_mp4-g711-compatibility.md](2026-12-09_15-20-55_mp4-g711-compatibility.md) — MP4 versus MKV for original camera audio
+
+- [2026-12-09_15-22-15_camera-mkv-production.md](2026-12-09_15-22-15_camera-mkv-production.md) — verified H.264/G.711 stream copy in production MKV and reduced recorder overhead
+
+- [2026-12-11_16-21-46_verify-mkv-worklog.md](2026-12-11_16-21-46_verify-mkv-worklog.md) — verified MKV release documentation
+
+- [2026-12-11_16-23-11_publish-source-and-worklogs.md](2026-12-11_16-23-11_publish-source-and-worklogs.md) — Git publication of the current source and worklogs

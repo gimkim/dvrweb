@@ -2,7 +2,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const source=fs.readFileSync('src/GimDvr/wwwroot/app.js','utf8');
 const nodes=new Map();
-function $(id){if(!nodes.has(id))nodes.set(id,{innerHTML:'',textContent:'',checked:false,disabled:true,open:false,addEventListener(k,fn){this[k]=fn;},close(){this.open=false;this.closeEvent?.();},showModal(){this.open=true;}});return nodes.get(id);}
+function $(id){if(!nodes.has(id))nodes.set(id,{innerHTML:'',textContent:'',checked:false,disabled:true,open:false,removeAttribute(k){delete this[k];},click(){this.clicks=(this.clicks||0)+1;},addEventListener(k,fn){this[k]=fn;},close(){this.open=false;this.closeEvent?.();},showModal(){this.open=true;}});return nodes.get(id);}
 const video=$('#playVideo');Object.assign(video,{duration:60,currentTime:0,play:()=>Promise.resolve(),pause(){this.paused=true;},removeAttribute(){},load(){}});
 const form=$('#recordingFilter');form.elements={camera:{value:'a'},from:{value:'2026-09-28T10:00:20'},to:{value:'2026-09-28T10:01:20'}};form.reportValidity=()=>true;
 const rows=[{id:'one',cameraName:'A',start:new Date('2026-09-28T10:00:00').toISOString(),duration:60,bytes:1000},{id:'two',cameraName:'A',start:new Date('2026-09-28T10:01:00').toISOString(),duration:60,bytes:1000}];
@@ -17,6 +17,22 @@ vm.runInContext(source.slice(source.indexOf('function detectionIcons('),source.i
  form.elements.camera.onchange();assert.equal($('#recordingTimes').disabled,false);assert.equal($('#recordingTimes').hidden,false);assert.equal($('#recordingTimeHint').hidden,false);assert.equal($('#recordingList').hidden,false);
  form.elements.camera.value='';form.elements.camera.onchange();assert.equal($('#recordingTimes').hidden,true);assert.equal($('#recordingTimes').disabled,true);form.elements.camera.value='a';form.elements.camera.onchange();
  console.log('PASS select camera first and default last hour');
+ const timeControls=html.match(/<fieldset id="recordingTimes"[\s\S]*?<\/fieldset>/)[0];
+ assert.match(timeControls,/id="filterMotion"/);assert.match(timeControls,/id="filterHuman"/);
+ assert.equal(typeof $('#filterMotion').onchange,'function');assert.equal(typeof $('#filterHuman').onchange,'function');
+ $('#filterMotion').checked=true;$('#filterMotion').onchange();
+ const originalApi=ctx.api;let finishSearch;
+ ctx.api=()=>new Promise(resolve=>finishSearch=resolve);
+ const searching=ctx.loadRecordings();
+ assert.equal($('#filterMotion').checked,true);assert.match($('#recordingList').textContent,/กำลังค้นหา/);
+ $('#filterMotion').checked=false;$('#filterHuman').checked=true;$('#filterHuman').onchange();
+ finishSearch(rows.map((r,i)=>({...r,detection:{state:'complete',motion:i===0,human:i===1}})));await searching;
+ assert.deepEqual(Array.from(ctx.filteredClipIndices()),[1]);assert.equal($('#resultCount').textContent,'1/2 ไฟล์');
+ assert.doesNotMatch($('#recordingList').innerHTML,/id="filter(?:Motion|Human)"/);
+ ctx.api=originalApi;await ctx.loadRecordings();assert.equal($('#filterHuman').checked,true);assert.equal($('#playAll').disabled,true);
+ form.elements.from.onchange();assert.equal($('#filterHuman').checked,true);
+ $('#filterHuman').checked=false;$('#filterHuman').onchange();
+ console.log('PASS filters available before search, changes during loading applied, selections survive search and date reset');
  await ctx.loadRecordings();assert.match(query,/camera=a/);assert.match(query,/from=/);assert.match($('#recordingList').innerHTML,/class="recording-row"/);
  $('#playAll').onclick();assert.equal($('#autoNext').checked,true);assert.equal(video.src,'api/recordings/one/video');assert.equal($('#player').open,true);video.onloadedmetadata();assert.equal(video.currentTime,20);
  console.log('PASS selected camera range and first clip offset');

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
+    <IsBindingProject>true</IsBindingProject>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <AndroidLibrary Include="../../artifacts/native-android-deps/webrtc.aar" Bind="false" />
+    <AndroidLibrary Include="../../artifacts/native-android-deps/gimdvr-rtc.jar" Bind="false" />
+    <AndroidLibrary Include="../../artifacts/native-android-deps/gimdvr-rtc-api.jar" Bind="true" Pack="false" />
+    <AndroidAsset Include="../../artifacts/native-android-deps/webrtc-NOTICES.txt" Link="webrtc-NOTICES.txt" />
+    <AndroidAsset Include="../../artifacts/native-android-deps/webrtc-sdk-LICENSE.txt" Link="webrtc-sdk-LICENSE.txt" />
+  </ItemGroup>
+  <Target Name="PrepareNativeRtc" BeforeTargets="PrepareForBuild">
+    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildThisFileDirectory)..\..\deployment\Prepare-NativeWebRtc.ps1&quot;" />
+  </Target>
+</Project>

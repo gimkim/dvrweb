@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
 
 var root=Path.GetFullPath(Path.Combine("artifacts","copy-checks-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")));Directory.CreateDirectory(root);
 var ffmpeg=args.FirstOrDefault()??"ffmpeg";
@@ -44,7 +45,7 @@ using var cancel=new CancellationTokenSource();cancel.Cancel();try{await Fragmen
 var muxHls=Path.Combine(root,"mux-hls");var muxRecord=Path.Combine(root,"mux-record");Directory.CreateDirectory(muxHls);Directory.CreateDirectory(muxRecord);
 var simultaneous=await Run(new[]{"-hide_banner","-loglevel","error","-i",source}.Concat(MediaService.OverviewArguments(muxHls)).Concat(FragmentCache.Arguments()).Concat(MediaService.RecordingArguments(Path.Combine(root,"mux.csv"),muxRecord)).ToArray());
 await FragmentCache.Pump(new MemoryStream(simultaneous),Path.Combine(root,"mux-copy"));
-var recorded=Directory.GetFiles(muxRecord,"*.mp4").Single();var recordHashes=Hashes(await Run("-v","error","-i",recorded,"-map","0:v:0","-f","framemd5","-"));
+var recorded=Directory.GetFiles(muxRecord,"*.capture.mov").Single();var recordHashes=Hashes(await Run("-v","error","-i",recorded,"-map","0:v:0","-f","framemd5","-"));
 Check(File.Exists(Path.Combine(muxHls,"index.m3u8"))&&FragmentCache.ReadIndex(Path.Combine(root,"mux-copy"))!.Fragments.Length>=60&&recordHashes.SequenceEqual(original),"one FFmpeg input simultaneously preserves recording, snapshot HLS and short copy fragments");
 // Preserve both steady and changing input cadence; no fixed 15fps rewrite.
 foreach(var rate in new[]{15,30,0})
@@ -60,10 +61,10 @@ foreach(var rate in new[]{15,30,0})
   return(lines.Select(x=>long.Parse(x[2])).ToArray(),lines.Select(x=>x[^1].Trim()).ToArray());
  }
  var before=await Frames(timingSource);
- foreach(var transport in new[]{"fmp4","webrtc"})
+ foreach(var transport in new[]{"fmp4","overview-ts"})
  {
   var output=Path.Combine(root,$"timing-{rate}-{transport}."+(transport=="fmp4"?"mp4":"ts"));
-  var mux=transport=="fmp4"?FragmentCache.Arguments():MediaService.WebRtcRelayArguments(12345);
+  var mux=transport=="fmp4"?FragmentCache.Arguments():new[]{"-map","0:v:0","-c","copy","-f","mpegts","pipe:1"};
   mux[^1]="pipe:1";
   await File.WriteAllBytesAsync(output,await Run(new[]{"-v","error","-i",timingSource}.Concat(mux).ToArray()));
   var after=await Frames(output);
@@ -73,9 +74,41 @@ foreach(var rate in new[]{15,30,0})
   Check(a.Length==b.Length&&a.Zip(b,(x,y)=>Math.Abs(x-y)).All(d=>d<=2),$"{transport} preserves packet timing for input cadence {rate} (0=15 then30fps)");
  }
 }
+// Record camera-style audio through the production segment arguments and compare encoded samples.
+var audioSource=Path.Combine(root,"audio-input.mkv");
+await Run("-v","error","-i",source,"-f","lavfi","-i","sine=frequency=700:sample_rate=8000","-t","10","-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a","pcm_alaw",audioSource);
+var audioFolder=Path.Combine(root,"g711-record");Directory.CreateDirectory(audioFolder);
+await Run(new[]{"-v","error","-i",audioSource}.Concat(MediaService.RecordingArguments(Path.Combine(audioFolder,"segments.csv"),audioFolder)).ToArray());
+var captured=Directory.GetFiles(audioFolder,"*.capture.mov").Single();
+var audioRecorded=Path.Combine(audioFolder,"final.mkv");
+await Run("-v","error","-i",captured,"-map","0:v:0","-map","0:a:0","-c","copy",audioRecorded);
+Task<byte[]> Samples(string file)=>Run("-v","error","-i",file,"-map","0:a:0","-c:a","copy","-f","alaw","pipe:1");
+var sourceSamples=await Samples(audioSource);
+var recordedSamples=await Samples(audioRecorded);
+Check(sourceSamples.SequenceEqual(recordedSamples),"recorded Matroska preserves every G.711 A-law byte");
+var audioRecordFrames=Hashes(await Run("-v","error","-i",audioRecorded,"-map","0:v:0","-fps_mode","passthrough","-f","framemd5","-"));
+Check(original.SequenceEqual(audioRecordFrames),"G.711 recording preserves every copied video frame");
 // Publish through the real HTTP handler with isolated store/runtime fixtures (no listening server).
 var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["Dvr:DataRoot"]=Path.Combine(root,"data"),["Dvr:MediaOwner"]="worker"}).Build();
 var paths=new Paths(config,new Env(root));var store=new Store(paths,DataProtectionProvider.Create(new DirectoryInfo(Path.Combine(root,"keys"))));
+var playback=new RecordingPlayback(paths);
+var recording=new Recording("fixture","fixture","Fixture",audioRecorded,DateTimeOffset.UtcNow,10,new FileInfo(audioRecorded).Length);
+var audioResult=(IValueHttpResult)await playback.Audio(recording,default);
+using(var audioJson=JsonDocument.Parse(JsonSerializer.Serialize(audioResult.Value)))
+ Check(audioJson.RootElement.GetProperty("data").GetBytesFromBase64().SequenceEqual(sourceSamples),"authenticated playback payload carries original G.711 bytes");
+var videoResult=await playback.Video(recording,default);
+var playbackFile=Path.Combine(root,"recording-playback.mp4");
+using(var services=new ServiceCollection().AddLogging().BuildServiceProvider())
+await using(var file=File.Create(playbackFile))
+{
+ var requestContext=new DefaultHttpContext{RequestServices=services};
+ requestContext.Request.Method="GET";
+ requestContext.Response.Body=file;
+ await videoResult.ExecuteAsync(requestContext);
+ Check(requestContext.Response.ContentType=="video/mp4","recording playback returns seekable MP4");
+}
+var playbackFrames=Hashes(await Run("-v","error","-i",playbackFile,"-fps_mode","passthrough","-f","framemd5","-"));
+Check(original.SequenceEqual(playbackFrames),"recording playback MP4 preserves every decoded video frame");
 var camera=store.SaveCamera(new Camera{Id="fixture",Name="Fixture",Host="192.168.99.250"},"fixture");
 var overview=Path.Combine(paths.Live,camera.Id,"session");var streamRoot=Path.Combine(overview,"fragments");Directory.CreateDirectory(streamRoot);Directory.CreateDirectory(paths.Runtime);
 foreach(var file in Directory.GetFiles(cache))File.Copy(file,Path.Combine(streamRoot,Path.GetFileName(file)));
@@ -110,17 +143,17 @@ if(File.Exists(Path.Combine(privateFixture,"key.m4s"))){
  Check(fixedInit.Length>cameraInit.Length&&Hashes(await Run("-v","error","-i",target,"-map","0:v:0","-f","framemd5","-")).Length>0,"captured camera cache with empty avcC repaired and decoded locally");
  await File.WriteAllBytesAsync(Path.Combine(privateFixture,"fixed-init.mp4"),fixedInit);
 }
-// Current production HEVC relay and recording preserve the encoded camera video.
+// HEVC remux and recording preserve the encoded camera video.
 var hevcSource=Path.Combine(root,"hevc.mp4");
 await Run("-v","error","-f","lavfi","-i","testsrc2=size=320x180:rate=15","-t","3","-c:v","libx265","-preset","ultrafast","-x265-params","log-level=error:bframes=0:keyint=15",hevcSource);
-var hevcRelayArgs=MediaService.WebRtcRelayArguments(12345);hevcRelayArgs[^1]="pipe:1";
+var hevcRelayArgs=new[]{"-map","0:v:0","-c","copy","-f","mpegts","pipe:1"};hevcRelayArgs[^1]="pipe:1";
 var hevcRelay=Path.Combine(root,"hevc-relay.ts");await File.WriteAllBytesAsync(hevcRelay,await Run(new[]{"-v","error","-i",hevcSource}.Concat(hevcRelayArgs).ToArray()));
 var hevcFrames=Hashes(await Run("-v","error","-i",hevcSource,"-fps_mode","passthrough","-f","framemd5","-"));
 var relayFrames=Hashes(await Run("-v","error","-i",hevcRelay,"-fps_mode","passthrough","-f","framemd5","-"));
 Check(hevcFrames.SequenceEqual(relayFrames),"HEVC WebRTC relay preserves every decoded frame without video encoding");
 var hevcFolder=Path.Combine(root,"hevc-record");Directory.CreateDirectory(hevcFolder);
 await Run(new[]{"-v","error","-i",hevcRelay}.Concat(MediaService.RecordingArguments(Path.Combine(hevcFolder,"segments.csv"),hevcFolder)).ToArray());
-var hevcRecorded=Directory.GetFiles(hevcFolder,"*.mp4").Single();
+var hevcRecorded=Directory.GetFiles(hevcFolder,"*.capture.mov").Single();
 var recordedFrames=Hashes(await Run("-v","error","-i",hevcRecorded,"-fps_mode","passthrough","-f","framemd5","-"));
 Check(hevcFrames.SequenceEqual(recordedFrames),"HEVC recording preserves every decoded frame without video encoding");
 Console.WriteLine($"{passed} stream checks passed. Evidence: {root}");

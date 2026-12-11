@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/GimDvr.Android/DvrApi.cs" Link="DvrApi.cs" />
+    <Compile Include="../../src/GimDvr.Android/NativeModels.cs" Link="NativeModels.cs" />
+    <Compile Include="../../src/GimDvr.Android/NativePcm.cs" Link="NativePcm.cs" />
+  </ItemGroup>
+</Project>

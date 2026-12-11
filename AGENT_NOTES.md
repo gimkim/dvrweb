@@ -1,5 +1,26 @@
 # GimDVR — Agent notes
 
+2026-12-09 server 1.14.0 and Android 2.1.0 deployed. Camera A/V uses stream copy. The recorder stages MOV with extract_extradata on RTSP H.264, remuxes completed clips to MKV and publishes them atomically. The cameras need this normalization because their RTSP codec metadata is malformed. The deployed flow uses loopback RTSP to MediaMTX for copied live video and audio. See [production verification](worklog/2026-12-09_15-22-15_camera-mkv-production.md).
+
+## Android session policy — 2026-11-14
+
+Native remembered login persists until explicit signout or server account/stamp revocation, with no idle/day expiry. Server1.13.1 remembered tickets use year9999 expiration and disable sliding refresh; ordinary web login keeps14-day sliding policy. Android2.0.1/code7 upgrades a still-valid saved ticket through authenticated /api/session/remember and commits encrypted ticket writes/removal before completing. Never save account passwords or bypass401. Network failure preserves the ticket. Existing expired/revoked tickets require login once; app data/Keystore or server-key loss is distinct from session expiry. One-day loss was user-reported; no exact runtime cause was proved. See [worklog](worklog/2026-11-14_07-16-10_native-persistent-session.md).
+
+## สรุปล่าสุดจาก 6 แชท — 2026-11-12
+
+อ่าน [Agent notes รวม](../AGENT_NOTES.md) และ [ดัชนีย้อนหลัง 6 แชท](../worklog/README.md) สรุปนี้มีลำดับเหนือข้อความรุ่นเก่าด้านล่าง เป็นการสรุปประวัติ ไม่ใช่การตรวจ NAS/กล้องใหม่วันนี้
+
+- ทุกคำขอ/รอบงานสร้าง worklog ไฟล์ใหม่ รวมตรวจสอบ คำแนะนำ และเอกสาร ใช้ dvrcam/worklog สำหรับ GimDVR และ root worklog สำหรับ Windows/งานรวม เก็บของเดิม append-only
+- ทางเลือกสุดท้าย H.2641080p / video copy / WebRTC only ไม่มี fMP4 fallback หรือ transcode; ตาม timing ที่รับจริง ไม่ fixed15fps เก็บ HEVC เก่าไว้
+- Motion/Human local NAS เท่านั้น ไม่ใช้ Remote MotionService Unknown ไม่แปลว่าไม่พบ; ตัวกรองอยู่แถววันเวลาและใช้ก่อนผลมา เลือกทั้งคู่เป็น OR; MKV รวมผลที่กรองทุกหน้า
+- เสียงเริ่มปิด toggle ข้าง Control; เดี่ยว/fullscreen ไม่เปิดแผงเอง รักษา peer/stream เมื่อเปลี่ยน layout
+- Server ที่รายงานล่าสุด1.13.0 ใช้ optional Opus และ PCM8k talk ผ่าน NAS Eye4 bridge ค่าเริ่มต้น HTTPS รองรับ NAS ไม่มี WebSocket module เสียงจริงและ LAN-only ยังไม่ยืนยัน
+- Android2.0.0/code6 เป็น native widgets/WebRTC/AudioRecord/SAF แทน WebView คง package/signature เดิม ต้องออก APK เมื่อแก้ native และอาจต้อง login ใหม่ครั้งแรก
+- ห้ามเปิด live NAS SQLite ผ่าน SMB รักษา DB/keys/config/recordings/signing identity และห้ามลง secrets ใน log/Git; การคืนภาพต้องมี ingest/ภาพจริง ไม่ใช้ health/process flag แทน
+- Code smoke/functional checks เท่านั้นจนสั่ง real UI/device testing โดยตรง แยก source/build/package/deployment/ingest/device evidence คำอนุญาตรอบเก่าไม่ครอบคลุมรอบใหม่
+
+ดู [งานเติมประวัติ](../worklog/2026-11-12_04-30-04_six-chat-worklog-backfill.md) ข้อความ buffer/fMP4/remote detection/WebView ด้านล่างที่ขัดกับสรุปนี้เป็นประวัติ
+
 ปรับปรุง: 2026-09-28 (Asia/Bangkok) —1.9.1: copy-only fMP4 ทุกโหมด, ค่าเริ่มต้น150ms fragments /300ms startup,rebuffer,live target ปรับโดยadminและเก็บSQLite
 
 Admin adjusts four millisecond settings in ระบบและกิจกรรม → ภาพสด · Buffer. Buffer changes reconnect viewers; fragment-duration changes restart shared camera readers and can briefly interrupt recording. Values are global for web/Android and persist across restarts. Existing100/200ms statements below are historical, superseded by [1.9.1 settings](worklog/2026-09-28_21-50-50_admin-stream-buffer-settings.md).
@@ -138,6 +159,8 @@ Live status now renders only live when playing; buffering/waiting is blank. Shar
 
 Recordings search reveals time inputs/actions and time hint only after a camera is selected; initially show camera selection alone. Shared web/Android UI. [worklog](worklog/2026-09-28_22-03-05_progressive-recording-search.md).
 
+2026-10-19: Motion/Human filters appear beside date/time after camera selection, available before results arrive. Search/date/camera resets preserve selections; results and metadata refresh use the current selection. Both selected means OR. Shared web/Android assets deployed; code-only checked. [worklog](worklog/2026-10-19_23-20-41_recording-search-detection-filters.md).
+
 Copy player must pause on waiting to accumulate rebuffer reserve; native auto-resume otherwise defeats configured buffer. Startup retains max(startup,target); resume max(rebuffer,target), steady catchup preserves max of all three. Emit live on playing only; do not seek/restart per fragment. Follow playhead range; throttle history eviction to5s with30s retained. Code simulation is not real playback proof. [worklog](worklog/2026-09-28_22-26-11_live-rebuffer-reserve-fix.md).
 
 1.10.0 live prefers WebRTC via managed MediaMTX1.21.1; shared camera reader provides separate copy-only loopback MPEG-TS output. Authenticated WHEP mediation/owned leases/revocation; fMP4 fallback once per view. WebRTC buffer is automatic; admin buffer values apply to fallback. Network8189 TCP/UDP setup remains separate; internal18889/19997 stay loopback. See [design](docs/webrtc.md), [worklog](worklog/2026-09-28_22-42-05_webrtc-live-transport.md). NAS gateway startup confirmed; firewall remote access denied, script prepared; real WebRTC playback unverified.
@@ -187,3 +210,11 @@ Current1.11.1 supersedes earlierH264-only decision: all3HEVC1080p, WebRTC H265/H
 Latest user choice2026-10-01 20:00 supersedes HEVC decision: all3 cameras/source/live/new recordings useH2641080p. Shared web/Android WebRTC offersH264 only; retain nofallback/transcoding, MAC recovery and local detection. HistoricalHEVC recordings unchanged. [Switch](worklog/2026-10-01_20-00-29_all-cameras-h264.md).
 
 2026-10-03: single-camera/fullscreen entry keeps control panel closed, including transitions with previously open panel. Mount inside video wrapper for fullscreen but open only by explicit Control button. Shared web/Android behavior; stream sessions preserved. Supersedes historical automatic controls. [Worklog](worklog/2026-10-03_12-27-38_manual-fullscreen-controls.md).
+
+2026-10-25: 1.12.0 adds **ดาวน์โหลดทั้งหมด (.mkv)** for a snapshot of all currently filtered search IDs across pagination, server-validated to the searched camera/range and sorted oldest first. Private background concat remux copies compatible original video/audio to MKV; full overlapping clips are included (boundary clips can extend beyond selection), omitted time gaps are not filled. Incompatible codecs/layouts, corrupt/missing/retained-away files fail honestly. Progress/cancel, owner-scoped authenticated create/status/download/delete, one worker, 6h work timeout, 1h ready expiry and private temp cleanup. Originals remain read-only; no camera/DB schema changes. Android1.0.3/versionCode4 adds same-origin/MIME-checked MKV save; native-picker suspension must preserve the export job/file. Old APK receives an update instruction. Backend/media/UI fixtures, signed APK and NAS file hashes passed; real browser/device/production download untested under code-only policy. See [MKV export worklog](worklog/2026-10-25_02-15-08_recording-search-mkv-export.md).
+
+2026-11-10:1.13.0 supersedes silent-live/no-talk decisions: WebRTC optionalOpus listening starts muted and viewer-toggled. Operator/admin microphone talk uses same-origin authenticatedPCM8k WebSocket to private hash-pinnedx86 Eye4 sidecar,1024PCM→256ADPCM with negotiatedversion,statefooter,account/camera revalidation and bounded lifetimes. NativeUID may contact vendor rendezvous; LAN-only is unproven. Android microphone requiresAPK1.0.4 with origin-restricted RECORD_AUDIO grant. Source/ABI/fixtures/deployment do not prove audible speaker or browser/device behavior. See [audio implementation](worklog/2026-11-10_17-01-27_eye4-browser-talk-listening.md).
+
+1.13.0 deployment compatibility: default microphone transport is authenticated HTTPS create/strictly ordered PCM-upload/delete sessions because current NAS has no IIS-WebSocket module. Optional WebSocket endpoint retained. Both transports share per-camera exclusivity and ownership/revalidation/cleanup. This supersedes the WebSocket-only transport statement immediately above. See [audio worklog](worklog/2026-11-10_17-01-27_eye4-browser-talk-listening.md).
+
+2026-11-10 Android2.0.0/code6 replacesWebView withnativewidgets/SurfaceViewRenderer anddirectauthenticatedAPI, stillnet.gimgim.gimdvr/signingidentity. Compactheader/tabs/cards, initialmute/Control→sound, reusedfullscreenpeer; AudioRecord→PCM8k HTTPtalk, encryptedKeystoresessionticket/authEpoch, nativecontrols/recordings/SAF/foregrounddownloads. No camera credentials/directRTSP onphone; no serverbinarychange. Nativefirstloginmayberequiredbecausecookie storesdiffer. Physicaldevicebehaviorunverified; see[nativeappworklog](worklog/2026-11-10_18-27-01_android-native-compact.md).
