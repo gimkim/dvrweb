@@ -210,3 +210,11 @@
 
 
 - [Dependency security review](2026-12-11_16-23-30_dependency-security-review.md) — advisory triage and runtime/dependency follow-ups.
+
+- [2026-12-11_16-37-34_checkout-local-deployment.md](2026-12-11_16-37-34_checkout-local-deployment.md) — checkout and verification of the current GimDVR deployment paths.
+
+- [2026-12-11_18-14-22_live-missing-after-library-update.md](2026-12-11_18-14-22_live-missing-after-library-update.md) — missing RTSP publishers after a MediaMTX restart, with isolated reproduction.
+
+- [2026-12-11_18-20-30_restore-live-streams.md](2026-12-11_18-20-30_restore-live-streams.md) — restarted the IIS app and verified three live WebRTC sessions sending data.
+
+- [2026-12-21_17-49-54_publish-live-stream-worklogs.md](2026-12-21_17-49-54_publish-live-stream-worklogs.md) — verified the latest Git revision and recorded the live-stream worklog publication.
