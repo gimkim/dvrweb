@@ -89,7 +89,9 @@ sealed class Engine:IHostedService,IAsyncDisposable
                         await Drain();
                         candidate=new SharedDetector(create());
                         candidate.Start();
-                        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);timeout.CancelAfter(TimeSpan.FromSeconds(60));
+                        // Initial CUDA setup under the IIS identity can exceed one minute.
+                        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                        timeout.CancelAfter(TimeSpan.FromMinutes(3));
                         var result=await candidate.Request(new{kind="health"},timeout.Token);
                         if(!result.GetProperty("ready").GetBoolean())throw new IOException("Detector unavailable");
                         Device=result.GetProperty("device").GetString();
