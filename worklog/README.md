@@ -242,3 +242,5 @@
 - [2026-12-21_18-55-08_motion-idle-vram.md](2026-12-21_18-55-08_motion-idle-vram.md) — Measured idle GPU memory for the local detector pool.
 
 - [2026-12-21_18-58-38_shared-motion-model.md](2026-12-21_18-58-38_shared-motion-model.md) — Shared GPU inference for concurrent MotionService jobs.
+
+- [2026-12-21_19-15-27_verify-git-publish.md](2026-12-21_19-15-27_verify-git-publish.md) — Verified shared model commits on GitHub.
