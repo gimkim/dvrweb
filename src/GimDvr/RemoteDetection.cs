@@ -9,21 +9,21 @@ namespace GimDvr;
 
 public sealed class RemoteDetection:IDisposable
 {
-    readonly HttpClient? client;
+    readonly HttpClient client;
     readonly Action<string,object> events;
     int available=-1;
+    long failedAt;
+    public bool Due(int seconds)=>!Available && (Volatile.Read(ref available)<0 ||
+        System.Diagnostics.Stopwatch.GetElapsedTime(Interlocked.Read(ref failedAt)).TotalSeconds>=seconds);
     public bool Available=>Volatile.Read(ref available)==1;
     static readonly JsonSerializerOptions Json=new(){PropertyNameCaseInsensitive=true};
-    public RemoteDetection(IConfiguration config,Action<string,object> events,HttpMessageHandler? handler=null)
+    public RemoteDetection(string url,string key,string? pin,Action<string,object> events,HttpMessageHandler? handler=null)
     {
         this.events=events;
-        var url=config["Dvr:DetectionRemoteUrl"];var key=config["Dvr:DetectionRemoteKey"];
-        if(string.IsNullOrWhiteSpace(url)||string.IsNullOrWhiteSpace(key))return;
         var uri=new Uri(url.TrimEnd('/')+"/");
         if(uri.Scheme!="https"||!string.IsNullOrEmpty(uri.UserInfo))throw new ArgumentException("Remote detection requires HTTPS");
-        var pin=config["Dvr:DetectionRemoteCertificateSha256"];
         handler??=new HttpClientHandler{AllowAutoRedirect=false,ServerCertificateCustomValidationCallback=(_,cert,_,errors)=>TrustedCertificate(cert,errors,pin)};
-        client=new(handler){BaseAddress=uri,Timeout=Timeout.InfiniteTimeSpan};
+        client=new(handler){BaseAddress=uri,Timeout=Timeout.InfiniteTimeSpan,MaxResponseContentBufferSize=65536};
         client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",key);
     }
     public static bool TrustedCertificate(X509Certificate2? cert,SslPolicyErrors errors,string? pin)
@@ -34,11 +34,11 @@ public sealed class RemoteDetection:IDisposable
     }
     void Set(bool next,string reason)
     {
+        if(!next)Interlocked.Exchange(ref failedAt,System.Diagnostics.Stopwatch.GetTimestamp());
         if(Interlocked.Exchange(ref available,next?1:0)!=(next?1:0))events("remote_status",new{available=next,reason});
     }
     public async Task Probe(CancellationToken ct)
     {
-        if(client is null)return;
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(3));
         try
         {
@@ -49,20 +49,14 @@ public sealed class RemoteDetection:IDisposable
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
         catch{Set(false,"probe_failed");}
     }
-    public async Task Poll(CancellationToken ct)
-    {
-        if(client is null)return;
-        try{while(!ct.IsCancellationRequested){await Probe(ct);await Task.Delay(TimeSpan.FromSeconds(15),ct);}}
-        catch(OperationCanceledException) when(ct.IsCancellationRequested){}
-    }
     public async Task<DetectionResult?> Analyze(Recording recording,CancellationToken ct)
     {
-        if(client is null||!Available)return null;
+        if(!Available)return null;
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(120));
         try
         {
             await using var stream=new FileStream(recording.Path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,true);
-            if(stream.Length>256L*1024*1024)return null;
+            if(stream.Length>256L*1024*1024||recording.Duration is <=0 or >180)return null;
             using var body=new StreamContent(stream);body.Headers.ContentType=new("application/octet-stream");
             using var response=await client.PostAsync("analyze?duration="+recording.Duration.ToString("R",CultureInfo.InvariantCulture),body,timeout.Token);
             response.EnsureSuccessStatusCode();
@@ -74,6 +68,6 @@ public sealed class RemoteDetection:IDisposable
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
         catch(Exception e){Set(false,"request_failed");events("remote_fallback",new{recordingId=recording.Id,errorType=e.GetType().Name});return null;}
     }
-    public void Dispose()=>client?.Dispose();
+    public void Dispose()=>client.Dispose();
     sealed record RemoteHealth(bool Ready,int Protocol);
 }

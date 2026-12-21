@@ -6,12 +6,13 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
+if(args.FirstOrDefault()=="-u"){await RoutingFixture.Detector(args.Contains("onnx"));return;}
 var key=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["Dvr:DetectionRemoteUrl"]="https://fixture.invalid/MotionService/",["Dvr:DetectionRemoteKey"]=key}).Build();
 var root=Path.GetFullPath("artifacts/remote-checks");Directory.CreateDirectory(root);var path=Path.Combine(root,"fixture.bin");await File.WriteAllBytesAsync(path,[1,2,3]);
 var clip=new Recording("fixture","camera","Fixture",path,DateTimeOffset.UtcNow,6,3);
 var events=new List<string>();var fake=new Fake(key);
-using var remote=new RemoteDetection(config,(name,_)=>events.Add(name),fake);
+using var remote=new RemoteDetection(config["Dvr:DetectionRemoteUrl"]!,key,null,(name,_)=>events.Add(name),fake);
 Check(!remote.Available&&await remote.Analyze(clip,default) is null,"unavailable routes to local without uploading");
 await remote.Probe(default);Check(remote.Available,"health accepts authenticated ready protocol1");
 var result=await remote.Analyze(clip,default);Check(result is {State:"complete",Device:"CUDA"}&&fake.Bytes==3,"successful streamed upload preserves CUDA result");
@@ -26,6 +27,7 @@ using var rsa=RSA.Create(2048);var request=new CertificateRequest("CN=fixture",r
 using var cert=request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1),DateTimeOffset.UtcNow.AddDays(1));var pin=Convert.ToHexString(SHA256.HashData(cert.RawData));
 Check(RemoteDetection.TrustedCertificate(cert,SslPolicyErrors.RemoteCertificateChainErrors,pin)&&!RemoteDetection.TrustedCertificate(cert,SslPolicyErrors.None,new string('0',64)),"exact certificate pin required even when normal chain is valid");
 Check(!RemoteDetection.TrustedCertificate(cert,SslPolicyErrors.RemoteCertificateChainErrors,null),"untrusted TLS is rejected without configured pin");
+if(args.Length==1)await RoutingFixture.Run(args[0],cert,pin,key);
 void Check(bool condition,string name){if(!condition)throw new Exception(name);Console.WriteLine("PASS "+name);}
 sealed class Fake(string key):HttpMessageHandler
 {

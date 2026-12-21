@@ -8,7 +8,7 @@ Current1.13.0 (2026-11-10): live WebRTC includes optional Opus audio with viewer
 
 Live settings1.9.1: defaults150ms fMP4 fragments and300ms startup/rebuffer/live target. Admin can change each value in ระบบและกิจกรรม → ภาพสด · Buffer; SQLite persists settings for web and Android. Changing fragment duration restarts shared readers and may briefly interrupt recording; changing only buffers reconnects viewers. Historical100/200ms values below are superseded.
 
-Remote analysis1.9.0: [MotionService setup and operation](docs/motion-service.md). NAS polls the authenticated HTTPS service every15seconds, prefers NVIDIA CUDA/CPU remote processing when ready, and falls back to NAS OpenVINO on failure. Recording, retention and SQLite stay on NAS.
+Optional [MotionService setup and operation](docs/motion-service.md). Admin → ระบบและกิจกรรม configures the HTTPS endpoint, key, concurrent jobs and retry interval. Blank URL keeps Motion/Human detection on the NAS. A failed upload or incomplete result falls back locally.
 
 อ่าน [Agent notes](AGENT_NOTES.md) สำหรับ concept/หลักการปัจจุบัน และ [Worklog index](worklog/README.md) สำหรับประวัติแยกแต่ละงาน ข้อความรุ่นเก่าด้านล่างเป็นประวัติและอาจถูกแทนที่ด้วยการตัดสินใจล่าสุด
 

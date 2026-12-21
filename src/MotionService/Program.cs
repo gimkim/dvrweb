@@ -46,7 +46,7 @@ app.MapPost("/analyze",async(HttpContext ctx,Engine engine)=>
     }
     catch(Exception e)
     {
-        engine.Ready=false;engine.Events.Write("clip_error",new{errorType=e.GetType().Name,elapsedSeconds=watch.Elapsed.TotalSeconds});
+        engine.Events.Write("clip_error",new{errorType=e.GetType().Name,elapsedSeconds=watch.Elapsed.TotalSeconds});
         return Results.StatusCode(503);
     }
     finally{try{File.Delete(temporary);}catch{}engine.Gate.Release();}
@@ -55,12 +55,14 @@ await app.RunAsync();
 
 sealed class Engine:IHostedService,IAsyncDisposable
 {
-    public readonly SemaphoreSlim Gate=new(1,1);
+    const int Capacity=4;
+    public readonly SemaphoreSlim Gate=new(Capacity,Capacity);
+    readonly System.Collections.Concurrent.ConcurrentQueue<DetectionProcess> idle=new();
+    readonly Func<DetectionProcess> create;
     public readonly string Incoming;
     public readonly DetectionLog Events;
     public volatile bool Ready;
     public string? Device;
-    readonly DetectionProcess detector;
     readonly CancellationTokenSource stop=new();
     Task? health;
     public Engine(IConfiguration config,ILogger<Engine> log)
@@ -69,7 +71,7 @@ sealed class Engine:IHostedService,IAsyncDisposable
         var runtime=config["Motion:RuntimeRoot"]??Path.Combine(data,"runtime");Incoming=Path.Combine(data,"incoming");Directory.CreateDirectory(Incoming);
         foreach(var file in Directory.GetFiles(Incoming,"*.mp4"))try{if(File.GetLastWriteTimeUtc(file)<DateTime.UtcNow.AddHours(-1))File.Delete(file);}catch{}
         Events=new(Path.Combine(data,"logs"),log);
-        detector=new(Path.Combine(runtime,"python.exe"),Path.Combine(AppContext.BaseDirectory,"Detection","detect.py"),Path.Combine(runtime,"models","yolox_tiny.onnx"),Path.Combine(runtime,"tools","ffmpeg.exe"),config["Motion:Device"]??"CUDA",true,Events.Write,config["Motion:CudaDllDirectory"],config["Motion:Decoder"]??"cuda");
+        create=()=>new(Path.Combine(runtime,"python.exe"),Path.Combine(AppContext.BaseDirectory,"Detection","detect.py"),Path.Combine(runtime,"models","yolox_tiny.onnx"),Path.Combine(runtime,"tools","ffmpeg.exe"),config["Motion:Device"]??"CUDA",true,Events.Write,config["Motion:CudaDllDirectory"],config["Motion:Decoder"]??"cuda");
     }
     public Task StartAsync(CancellationToken ct){health=Maintain();return Task.CompletedTask;}
     async Task Maintain()
@@ -83,10 +85,9 @@ sealed class Engine:IHostedService,IAsyncDisposable
                     try
                     {
                         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);timeout.CancelAfter(TimeSpan.FromSeconds(60));
-                        var result=await detector.Request(new{kind="health"},timeout.Token);
+                        var result=await Request(new{kind="health"},timeout.Token);
                         Ready=result.GetProperty("ready").GetBoolean();Device=result.GetProperty("device").GetString();
                         Events.Write("engine_health",new{ready=Ready,device=Device});
-                        if(!Ready)await detector.DisposeAsync();
                     }
                     catch(Exception e){Ready=false;Events.Write("engine_error",new{errorType=e.GetType().Name});}
                     finally{Gate.Release();}
@@ -96,14 +97,48 @@ sealed class Engine:IHostedService,IAsyncDisposable
         }
         catch(OperationCanceledException) when(stop.IsCancellationRequested){}
     }
+    // The admission gate covers both uploads and inference. A process handles one request at a time.
+    async Task<JsonElement> Request(object request,CancellationToken ct)
+    {
+        var detector=idle.TryDequeue(out var worker)?worker:create();
+        try
+        {
+            var result=await detector.Request(request,ct);
+            if((result.TryGetProperty("ready",out var ready)&&!ready.GetBoolean()) ||
+               (result.TryGetProperty("error",out var error)&&error.GetString() is "model_unavailable" or "inference_failed"))
+                throw new IOException("Detector unavailable");
+            idle.Enqueue(detector);
+            return result;
+        }
+        catch
+        {
+            Ready=false;
+            await detector.DisposeAsync();
+            throw;
+        }
+    }
     public async Task<DetectionResult> Analyze(string path,double duration,CancellationToken ct)
     {
-        var result=await detector.Request(new{path,duration},ct);
+        var result=await Request(new{path,duration},ct);
         var parsed=result.Deserialize<DetectionResult>(new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new IOException("Invalid result");
         Device=parsed.Device;
-        if(parsed.Error=="model_unavailable"||parsed.Error=="inference_failed"){Ready=false;await detector.DisposeAsync();}
         return parsed;
     }
-    public async Task StopAsync(CancellationToken ct){stop.Cancel();if(health is not null)await health.WaitAsync(ct);await Gate.WaitAsync(ct);try{await detector.DisposeAsync();}finally{Gate.Release();}}
-    public async ValueTask DisposeAsync(){stop.Cancel();await detector.DisposeAsync();stop.Dispose();}
+    public async Task StopAsync(CancellationToken ct)
+    {
+        stop.Cancel();
+        if(health is not null)await health.WaitAsync(ct);
+        for(int i=0;i<Capacity;i++)await Gate.WaitAsync(ct);
+        await Drain();
+    }
+    async Task Drain()
+    {
+        while(idle.TryDequeue(out var detector))await detector.DisposeAsync();
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if(!stop.IsCancellationRequested)stop.Cancel();
+        await Drain();
+        stop.Dispose();
+    }
 }

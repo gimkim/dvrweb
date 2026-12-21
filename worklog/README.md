@@ -218,3 +218,5 @@
 - [2026-12-11_18-20-30_restore-live-streams.md](2026-12-11_18-20-30_restore-live-streams.md) — restarted the IIS app and verified three live WebRTC sessions sending data.
 
 - [2026-12-21_17-49-54_publish-live-stream-worklogs.md](2026-12-21_17-49-54_publish-live-stream-worklogs.md) — verified the latest Git revision and recorded the live-stream worklog publication.
+
+- [2026-12-21_17-57-22_motion-service-routing.md](2026-12-21_17-57-22_motion-service-routing.md) — Optional Motion Service, admin limits and NAS fallback.

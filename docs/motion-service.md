@@ -1,10 +1,52 @@
-> Current policy (1.10.5): DVR detection is local-only. Remote MotionService integration described below is historical and no longer called or polled by DVR. Local admin worker/readrate settings remain active.
+# Motion Service สำหรับ DVRWeb
 
-# Remote MotionService (1.9.0)
+DVRWeb เก็บไฟล์ต้นฉบับ คิวงาน และผลตรวจไว้บน NAS เมื่อเปิดใช้บริการ ระบบจะส่งไฟล์ที่บันทึกเสร็จแล้วทั้งคลิป (MKV หรือ MP4 รวมเสียงถ้ามี) ผ่าน HTTPS ไปยังเครื่องที่กำหนด โดยไม่ส่งข้อมูลเข้าสู่ระบบกล้องหรือ path บน NAS ให้เลือกเครื่องที่เชื่อถือได้และจำกัดการเข้าถึงเฉพาะ NAS
 
-NAS owns scheduling, SQLite and original recordings. It polls the configured authenticated remote `/health` every15seconds (3second timeout). Ready protocol1 enables remote work on subsequent clips; ongoing local analysis finishes normally. Each job uploads one completed MP4 over HTTPS, never a camera URL or filesystem path. On connection/HTTP/timeout/invalid/incomplete-result failure, the same queue attempt falls back to the NAS OpenVINO detector. A later successful poll restores remote routing. Cancellation during shutdown never starts a fallback job. The local Python process starts lazily and remains reusable after a fallback. One global NAS owner/clip at a time is unchanged.
+## ติดตั้งบนเครื่องประมวลผล Windows
 
-MotionService is an independent .NET10 IIS application deployed to `C:\Users\tatsa\web\MotionService`, exposed at `https://192.168.1.30/MotionService`. No static files, credentials or footage are served. All endpoints require the shared bearer key. One admitted upload/analysis at a time; excess work returns429 instead of accumulating an unbounded queue. Limits:256MiB body,180seconds declared video,110seconds request deadline; NAS remote deadline120seconds. The upload is streamed to a generated temporary file outside web root, deleted in finally; crash leftovers older than1hour are cleaned on startup. No remote filename/path/URL is accepted. Persistent detector plus Windows job ownership kills Python/FFmpeg children when the host ends.
+1. ใช้ .NET 10 และ FFmpeg เตรียม runtime จากโฟลเดอร์ repo ด้วย PowerShell สคริปต์ใช้ Python launcher พร้อม Python 3.10 และ pip เพื่อติดตั้งแพ็กเกจสำหรับ embedded Python 3.11 แยกต่างหาก
+2. สร้างโฟลเดอร์ข้อมูลนอกเว็บ จำกัดสิทธิ์ให้บัญชีบริการและผู้ดูแล สร้าง service.json ตามตัวอย่างด้านล่าง เปลี่ยน ApiKey เป็นคีย์สุ่มใหม่ เช่น ผลจากคำสั่ง PowerShell 7 นี้ เก็บคีย์ไว้ใช้ตอนตั้งค่า Admin
+3. Publish แล้วเปิดผ่าน IIS ที่มี .NET 10 Hosting Bundle และใบรับรอง HTTPS ที่ NAS เชื่อถือ หรือใช้ Kestrel ที่ตั้งค่า HTTPS แล้ว กำหนด Motion__DataRoot ใน environment ของ process ก่อนเริ่มบริการให้ตรงกับโฟลเดอร์ที่มี service.json
+
+```powershell
+dotnet publish src/MotionService -c Release -o C:\Apps\MotionService
+.\deployment\Prepare-MotionRuntime.ps1 -Destination C:\DvrData\MotionService\runtime -Ffmpeg C:\Tools\ffmpeg.exe
+[Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+```
+
+ตัวอย่าง C:\DvrData\MotionService\service.json
+
+```json
+{
+  "Motion": {
+    "ApiKey": "REPLACE_WITH_RANDOM_KEY",
+    "DataRoot": "C:/DvrData/MotionService",
+    "Device": "CUDA",
+    "Decoder": "cuda"
+  }
+}
+```
+
+ตัวอย่างเริ่ม Kestrel ใน PowerShell เมื่อกำหนดใบรับรองไว้แล้ว
+
+```powershell
+$env:Motion__DataRoot = 'C:\DvrData\MotionService'
+dotnet C:\Apps\MotionService\MotionService.dll --urls https://0.0.0.0:7443
+```
+
+## เปิดใช้งานบน NAS
+
+อัปเดต GimDvr และ GimDvr.Worker ถ้าใช้ worker แยก ทั้งสองต้องใช้ฐานข้อมูลและโฟลเดอร์ keys เดียวกัน เก็บ runtime ตรวจจับของ NAS ไว้สำหรับสำรอง
+
+ใน **Admin → ระบบและกิจกรรม → ตรวจ Motion / Human** กรอก URL เช่น `https://motion.example.lan:7443` หรือ `https://host/MotionService` สำหรับ IIS โดยไม่ต่อท้าย /health หรือ /analyze กรอก API Key ที่ตรงกับเครื่องประมวลผล ตั้งงานพร้อมกัน 1–4 งาน (เริ่มต้น 1) และเวลาลองใหม่ 1–3600 วินาที (เริ่มต้น 15) แล้วบันทึก ค่าจำนวนงานและความเร็วอ่านบน NAS ใช้แยกกัน การเปลี่ยนจำนวนงานมีผลกับงานถัดไป
+
+เว้นช่องคีย์ว่างเพื่อใช้คีย์เดิมกับ URL เดิม เมื่อเปลี่ยน URL ให้ใส่คีย์อีกครั้ง ล้าง URL แล้วบันทึกเพื่อกลับไปตรวจบน NAS เท่านั้นและลบคีย์ออกจากการตั้งค่า ระบบเก็บคีย์ด้วย ASP.NET Data Protection ไม่ส่งคืนจาก API และไม่ใช้ URL จากไฟล์ detection-remote.json เก่า
+
+## Routing and limits
+
+The owner checks authenticated /health on activation (3 s timeout, ready protocol 1). A request failure, timeout or incomplete response sends the same clip to local analysis. While offline, one background check retries at the configured interval with one-second scheduling resolution. New work returns to the service after recovery. If both runtimes are unavailable, jobs stay pending. Shutdown cancellation leaves interrupted recordings pending.
+
+Up to four simultaneous uploads and detector processes per service. Excess uploads receive 429. Each job streams into a generated temporary file outside the web root, removed after processing. FFmpeg identifies the container from its contents. Limits are 256 MiB, 180 seconds of declared video, 110 seconds on the service and 120 seconds on the client. All endpoints require a bearer key. The client disables redirects and uses normal TLS validation unless Dvr:DetectionRemoteCertificateSha256 explicitly pins an unexpired certificate. Update the pin when rotating a pinned certificate.
 
 ## CUDA and CPU
 
@@ -14,16 +56,8 @@ Remote results carry `remote-yolox-tiny-v1`; NAS results retain `nas-person-v1` 
 
 Primary model/runtime references: [YOLOX ONNX model and input contract](https://github.com/Megvii-BaseDetection/YOLOX/tree/main/demo/ONNXRuntime), [ONNX Runtime CUDA loading and compatibility](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html). Model SHA256: `427CC366D34E27FF7A03E2899B5E3671425C262EA2291F88BB942BC1CC70B0F7`.
 
-## Private configuration and setup
-
-Outside Git/web root, `C:\Users\tatsa\web-data\MotionService\service.json` contains `Motion:ApiKey` (random256bit), `Motion:DataRoot`, optional `Motion:RuntimeRoot`, `Motion:Device`, `Motion:Decoder`, and optional `Motion:CudaDllDirectory`. Runtime defaults to DataRoot/runtime. Prepare with `deployment/Prepare-MotionRuntime.ps1`; optional CudaBin/CudnnBin reuse installed CUDA12/cuDNN9 DLLs in an isolated runtime/cuda directory. Keep vendor licenses. Default setup downloads CUDA dependencies into the isolated Python runtime. No system Python modifications.
-
-Publish MotionService, then run `deployment/Install-MotionService.ps1` elevated. It backs up IIS configuration, uses the existing HTTPS IP binding (does not replace other sites/bindings), configures a dedicated always-running pool, limits its filesystem grants to this service, and writes nonsecret installation status/certificate digest to DataRoot/installation.json. IIS configuration needs Windows administrator approval. Automatic IIS preload is supplemented by NAS health polls, so the first authenticated request starts/wakes the app.
-
-NAS external data file `detection-remote.json` contains a Dvr object with DetectionRemoteUrl, DetectionRemoteKey and DetectionRemoteCertificateSha256. Web/recorder load it on startup. Use HTTPS only; redirects are disabled. An optional exact SHA256 certificate pin must match an unexpired certificate, including when the system would otherwise trust a different certificate. Without a pin normal TLS verification applies. The deployed IP endpoint presents the machine's gimgim.ddns.net certificate, verified against its local machine certificate store before provisioning. On certificate renewal update the pin on NAS and restart the owner; until then it safely falls back locally. Never log/commit the bearer key or private config.
-
-NAS logs add remote_status, remote_complete and remote_fallback to existing detection JSONL. MotionService logs engine readiness/device, process lifecycle, job result and total elapsed time under DataRoot/logs, with the same bounded rotation. No upload bytes, paths or secrets in diagnostic entries.
+NAS logs include remote_status, remote_complete and remote_fallback to existing detection JSONL. MotionService logs engine readiness/device, process lifecycle, job result and total elapsed time under DataRoot/logs, with the same bounded rotation. No upload bytes, paths or secrets in diagnostic entries.
 
 ## Code-only validation
 
-`tests/GimDvr.RemoteChecks`: injected HTTP handlers exercise readiness, upload, failure, recovery, cancellation, incomplete output and TLS pinning. `tests/motion-service-integration.py <runtime>` launches separate loopback fixtures with synthetic footage, actual CUDA and forced CPU/software decoding, authentication/type/size/duration guards, invalid clip handling and temporary-file cleanup. Neither contacts the production service/cameras. NAS local fallback pipeline is covered by existing DetectionChecks. Performance from synthetic blank video is not a real-camera capacity benchmark.
+`tests/GimDvr.RemoteChecks`: injected HTTP handlers exercise readiness, upload, failure, recovery, cancellation, incomplete output and TLS pinning. `tests/motion-service-integration.py <runtime>` launches separate loopback fixtures with synthetic footage, actual CUDA and forced CPU/software decoding, authentication/type/size/duration guards, invalid clip handling and temporary-file cleanup. Run `dotnet publish src/MotionService -o artifacts/motion-release` and `dotnet run --project tests/GimDvr.RemoteChecks -- artifacts/motion-release/MotionService.dll` on Windows to test the actual HTTPS host, process pool and SQLite queue with simulated detector responses. None of these checks contacts the production service/cameras. NAS local fallback pipeline is covered by existing DetectionChecks. Performance from synthetic blank video is not a real-camera capacity benchmark.
