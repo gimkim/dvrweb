@@ -6,7 +6,7 @@ ffmpeg=runtime/'tools/ffmpeg.exe';clip=root/'synthetic.mp4'
 subprocess.run([str(ffmpeg),'-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=black:s=640x360:r=10','-t','60','-c:v','libx264','-pix_fmt','yuv420p',str(clip)],check=True)
 for device in ['CUDA','CPU']:
  data=root/device;data.mkdir();key=secrets.token_hex(32)
- (data/'service.json').write_text(json.dumps({'Motion':{'ApiKey':key,'DataRoot':str(data),'RuntimeRoot':str(runtime),'Device':device,'Decoder':'cpu' if device=='CPU' else 'cuda','CudaDllDirectory':str(runtime/'cuda')}}))
+ (data/'service.json').write_text(json.dumps({'Motion':{'ApiKey':key,'DataRoot':str(data),'RuntimeRoot':str(runtime),'Device':device,'Decoder':'cpu' if device=='CPU' else 'cuda','CudaDllDirectory':str(runtime/'cuda') if (runtime/'cuda').is_dir() else None}}))
  with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
  url=f'http://127.0.0.1:{port}'
  log=(data/'host.log').open('w')

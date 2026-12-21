@@ -220,3 +220,5 @@
 - [2026-12-21_17-49-54_publish-live-stream-worklogs.md](2026-12-21_17-49-54_publish-live-stream-worklogs.md) — verified the latest Git revision and recorded the live-stream worklog publication.
 
 - [2026-12-21_17-57-22_motion-service-routing.md](2026-12-21_17-57-22_motion-service-routing.md) — Optional Motion Service, admin limits and NAS fallback.
+
+- [2026-12-21_18-03-14_motion-iis-publish.md](2026-12-21_18-03-14_motion-iis-publish.md) — Git publication and local MotionService IIS installation.
