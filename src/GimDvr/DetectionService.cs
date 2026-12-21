@@ -3,6 +3,24 @@ using System.Text.Json;
 
 namespace GimDvr;
 
+public sealed record DetectionStatus(string Revision,DateTimeOffset Updated,string Route,int? RemoteCapacity,
+    RemoteDetection.Check? Connection,int RemoteJobs,int LocalJobs,DateTimeOffset? LastRemoteSuccess)
+{
+    public static DetectionStatus? Read(Paths paths,Store store,IConfiguration config)
+    {
+        var revision=store.DetectionConfig(config).Revision;
+        try
+        {
+            using var file=new FileStream(Path.Combine(paths.Runtime,"detection-status.json"),
+                FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+            var status=JsonSerializer.Deserialize<DetectionStatus>(file);
+            return status?.Revision==revision && DateTimeOffset.UtcNow-status.Updated<TimeSpan.FromSeconds(20)
+                ? status : null;
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException){return null;}
+    }
+}
+
 // Completed files reuse the recorder input with no extra camera connection or video encoding.
 // Bounded persistent detector lanes; one owner lock excludes IIS recycle overlap.
 public sealed class DetectionService(Store store,Paths paths,IConfiguration config,ILogger<DetectionService> log):BackgroundService
@@ -78,46 +96,83 @@ public sealed class DetectionService(Store store,Paths paths,IConfiguration conf
         var local=Enumerable.Range(0,4).Select(_=>new DetectionProcess(python,script,model,paths.Ffmpeg,
             config["Dvr:DetectionDevice"]??"GPU",events:diagnostics.Write)).ToArray();
         var gates=local.Select(_=>new SemaphoreSlim(1,1)).ToArray();
-        var jobs=local.Select(_=>Task.CompletedTask).ToArray();
+        var jobs=Enumerable.Repeat(Task.CompletedTask,DetectionSettings.MaxRemoteWorkers).ToArray();
+        bool checkedUpgrade=false;
         RemoteDetection? remote=null;
         Task retry=Task.CompletedTask;
-        (string Url,string? Secret) current=("",null);
+        string? revision=null;
+        (string Url,string? Secret) destination=("",null);
+        int remoteJobs=0,localJobs=0;
+        var statusFile=Path.Combine(paths.Runtime,"detection-status.json");
+        RemoteDetection.Check? configError=null;
         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(1));
         try
         {
             do
             {
-                var (settings,secret)=store.DetectionConfig(config);
-                if(current!=(settings.RemoteUrl,secret))
+                var (settings,secret,nextRevision)=store.DetectionConfig(config);
+                if(revision!=nextRevision)
                 {
-                    remote?.Dispose();
                     await retry;
-                    remote=null;
-                    current=(settings.RemoteUrl,secret);
-                    if(settings.RemoteUrl!="" && secret!=null)
+                    if(destination!=(settings.RemoteUrl,secret))
+                    {
+                        destination=(settings.RemoteUrl,secret);
+                        remote?.Dispose();
+                        remote=null;
+                    }
+                    revision=nextRevision;
+                    configError=null;
+                    if(settings.RemoteUrl!="")
                     {
                         try
                         {
-                            remote=new(settings.RemoteUrl,store.ReadMotionKey(settings.RemoteUrl,secret),
+                            if(secret==null)throw new InvalidOperationException();
+                            remote??=new(settings.RemoteUrl,store.ReadMotionKey(settings.RemoteUrl,secret),
                                 config["Dvr:DetectionRemoteCertificateSha256"],diagnostics.Write);
                             await remote.Probe(ct);
                         }
-                        catch(Exception e) when(!ct.IsCancellationRequested){diagnostics.Write("remote_config_error",new{errorType=e.GetType().Name});}
+                        catch(Exception e) when(!ct.IsCancellationRequested)
+                        {
+                            configError=new(false,DateTimeOffset.UtcNow,"อ่านค่าบริการไม่ได้ กรุณาบันทึก URL และ API Key อีกครั้ง");
+                            diagnostics.Write("remote_config_error",new{errorType=e.GetType().Name});
+                        }
                     }
                 }
                 // Retries must not stall the local queue when the network times out.
-                if(retry.IsCompleted && remote?.Due(settings.RetrySeconds)==true)retry=remote.Probe(ct);
+                if(retry.IsCompleted && remote!=null && (remote.Due(settings.RetrySeconds)||remote.ShouldRefresh))
+                    retry=remote.Probe(ct);
                 var target=remote?.Available==true?remote:null;
-                var limit=target==null?settings.Workers:settings.RemoteWorkers;
+                var limit=target==null?settings.Workers:Math.Min(settings.RemoteWorkers,target.Capacity);
+                if(!checkedUpgrade && target is {AnalysisRevision:>=2})
+                {
+                    if(jobs.Any(job=>!job.IsCompleted))continue;
+                    var count=store.RetryLegacyDetections();
+                    if(count>0)diagnostics.Write("remote_upgrade_retry",new{count});
+                    checkedUpgrade=true;
+                }
                 var ready=File.Exists(python)&&File.Exists(model);
+                var paused=settings.RemoteUrl!="" && settings.PauseWhenOffline && target==null;
+                var route=target!=null?"remote":paused?"paused":ready?"local":"unavailable";
+                var status=new DetectionStatus(revision,DateTimeOffset.UtcNow,route,target?.Capacity,configError??remote?.LastCheck,
+                    Volatile.Read(ref remoteJobs),Volatile.Read(ref localJobs),remote?.LastSuccess);
+                try
+                {
+                    File.WriteAllText(statusFile+".tmp",JsonSerializer.Serialize(status));
+                    File.Move(statusFile+".tmp",statusFile,true);
+                }
+                catch(Exception e) when(e is IOException or UnauthorizedAccessException)
+                {
+                    log.LogDebug("Cannot publish detection status: {Type}",e.GetType().Name);
+                }
                 for(int i=0;i<local.Length;i++)
                 {
                     if((i>=settings.Workers || target!=null) && gates[i].Wait(0))
                     {
                         try{await local[i].DisposeAsync();}finally{gates[i].Release();}
                     }
-                    if(jobs[i].IsCompleted)await jobs[i];
                 }
+                foreach(var job in jobs)if(job.IsCompleted)await job;
+                if(paused){workerState="paused";continue;}
                 if(target==null&&!ready)
                 {
                     if(workerState!="waiting_runtime")diagnostics.Write("runtime_missing",new{pythonPresent=File.Exists(python),modelPresent=File.Exists(model)});
@@ -129,9 +184,10 @@ public sealed class DetectionService(Store store,Paths paths,IConfiguration conf
                 {
                     if(!jobs[lane].IsCompleted)continue;
                     ct.ThrowIfCancellationRequested();
+                    if(target is {Available:false})break;
                     var recording=store.ClaimDetection(Interlocked.Increment(ref scheduleTurn)%4==0);
                     if(recording==null){workerState="idle";break;}
-                    jobs[lane]=ProcessClip(lane,recording,target,ct);
+                    jobs[lane]=ProcessClip(lane,recording,target,settings.PauseWhenOffline,ct);
                     free--;
                 }
             }while(await timer.WaitForNextTickAsync(ct));
@@ -147,7 +203,7 @@ public sealed class DetectionService(Store store,Paths paths,IConfiguration conf
             }
         }
 
-        async Task ProcessClip(int lane,Recording recording,RemoteDetection? target,CancellationToken ct)
+        async Task ProcessClip(int lane,Recording recording,RemoteDetection? target,bool remoteOnly,CancellationToken ct)
         {
             workerState="processing";activeRecordings[lane]=recording.Id;
             var watch=Stopwatch.StartNew();
@@ -156,10 +212,23 @@ public sealed class DetectionService(Store store,Paths paths,IConfiguration conf
 
             try
             {
-                var result=target==null?null:await target.Analyze(recording,ct);
+                DetectionResult? result=null;
+                if(target!=null)
+                {
+                    Interlocked.Increment(ref remoteJobs);
+                    try{result=await target.Analyze(recording,ct,remoteOnly);}
+                    finally{Interlocked.Decrement(ref remoteJobs);}
+                }
                 if(result==null)
                 {
                     ct.ThrowIfCancellationRequested();
+                    if(target!=null && store.DetectionSettings(config) is {PauseWhenOffline:true,RemoteUrl.Length:>0})
+                    {
+                        if(recording.Duration is <=0 or >180 || recording.Bytes>256L*1024*1024)
+                            store.SaveDetection(recording.Id,new("error",Error:"remote_clip_limit"));
+                        else store.DeferDetection(recording.Id);
+                        return;
+                    }
                     if(!File.Exists(python)||!File.Exists(model))
                     {
                         store.SaveDetection(recording.Id,new("pending"));
@@ -167,6 +236,7 @@ public sealed class DetectionService(Store store,Paths paths,IConfiguration conf
                     }
                     var slot=lane%concurrency;
                     await gates[slot].WaitAsync(ct);
+                    Interlocked.Increment(ref localJobs);
                     try
                     {
                         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -174,7 +244,7 @@ public sealed class DetectionService(Store store,Paths paths,IConfiguration conf
                         var reply=await local[slot].Request(new{path=recording.Path,duration=recording.Duration,readrate=readRate},timeout.Token);
                         result=reply.Deserialize<DetectionResult>(Json)??throw new IOException("No result");
                     }
-                    finally{gates[slot].Release();}
+                    finally{Interlocked.Decrement(ref localJobs);gates[slot].Release();}
                 }
                 store.SaveDetection(recording.Id,result);
                 lock(metricsGate){totalWorkSeconds+=watch.Elapsed.TotalSeconds;if(result.State=="complete"){completed++;completedVideoSeconds+=recording.Duration;}else if(result.State=="partial")partial++;else failed++;}

@@ -1,0 +1,3 @@
+# MotionService routing status
+
+Recorded 2026-12-21 18:09:25 +07:00 Bangkok. The user configured the service, requested stopping tests and asked which detector was processing clips. Reviewed only existing detection logs and the event definitions. At 18:09:13 the latest remote status was unavailable with probe_failed at 18:07:22. Subsequent completed jobs through 18:08:34 reported nas-person-v1 on GPU. No remote_complete event was present in the reviewed run. The logged reason does not identify the underlying connection failure. No code change, deployment, configuration change or further tests. Added the worklog and index entry.

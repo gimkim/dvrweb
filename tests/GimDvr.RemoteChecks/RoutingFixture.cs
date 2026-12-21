@@ -23,7 +23,15 @@ static class RoutingFixture
             else
             {
                 var bytes=File.ReadAllBytes(input.RootElement.GetProperty("path").GetString()!);
-                await Task.Delay(400);
+                // Hold the first batch until all six processes have accepted a job.
+                if(remote && bytes[0]==2)
+                {
+                    var folder=AppContext.BaseDirectory;
+                    File.WriteAllText(Path.Combine(folder,$"started-{Environment.ProcessId}.flag"),"");
+                    using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                    while(Directory.GetFiles(folder,"started-*.flag").Length<6)
+                        await Task.Delay(50,timeout.Token);
+                }
                 var state=remote && bytes[0]==0?"partial":"complete";
                 Console.WriteLine(JsonSerializer.Serialize(new DetectionResult(state,true,false,12,2,
                     Device:(remote?"remote":"nas")+Environment.ProcessId),JsonSerializerOptions.Web));
@@ -50,14 +58,15 @@ static class RoutingFixture
             ArgumentList={Path.GetFullPath(dll),"--Motion:DataRoot="+root,"--urls="+url,"--Kestrel:Certificates:Default:Path="+pfx}})!;
         try
         {
-            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(35));
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(120));
             using var remote=new RemoteDetection(url,key,pin,(_,_)=>{});
             do{await Task.Delay(200,deadline.Token);await remote.Probe(deadline.Token);}while(!remote.Available);
             var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
                 ["Dvr:DataRoot"]=root,["Dvr:DetectionRuntime"]=root,["Dvr:DetectionRemoteCertificateSha256"]=pin}).Build();
             var paths=new Paths(config,new Env(root));
             var store=new Store(paths,DataProtectionProvider.Create(new DirectoryInfo(Path.Combine(root,"keys"))));
-            var settings=new DetectionSettings(1,0,url,2,3);
+            if(remote.Capacity!=16 || remote.AnalysisRevision!=2)throw new Exception("Missing service capabilities");
+            var settings=new DetectionSettings(1,0,url,6,12);
             store.SaveDetectionSettings(settings,key);
             store.SaveDetectionSettings(settings);
             Recording Add(string id,byte content)
@@ -77,23 +86,41 @@ static class RoutingFixture
                     await Task.Delay(50,deadline.Token);
                 }
             }
-            var first=Add("one",1);
-            var second=Add("two",1);
+            var batch=Enumerable.Range(0,6).Select(i=>Add("job"+i,2)).ToArray();
+            for(int i=0;i<3;i++)store.SaveDetection(batch[0].Id,new("processing"));
+            store.SaveDetection(batch[0].Id,new("partial"));
+            if(store.RetryLegacyDetections()!=1 || store.RetryLegacyDetections()!=0)
+                throw new Exception("Upgrade retry must be idempotent");
+            store.SaveDetection(batch[0].Id,new("pending"));
             using var service=new DetectionService(store,paths,config,NullLogger<DetectionService>.Instance);
             await service.StartAsync(deadline.Token);
             try
             {
-                var a=await Device(first);
-                var b=await Device(second);
-                if(!a.StartsWith("remote")||!b.StartsWith("remote")||a==b)throw new Exception("Expected parallel processes");
-                Console.WriteLine("PASS two simultaneous remote detectors with one NAS worker");
+                var devices=await Task.WhenAll(batch.Select(Device));
+                if(devices.Any(name=>!name.StartsWith("remote"))||devices.Distinct().Count()!=6)
+                    throw new Exception("Expected more than four parallel processes");
+                Console.WriteLine("PASS six remote jobs with one NAS worker and one-time legacy retry");
                 if(!(await Device(Add("partial",0))).StartsWith("nas"))throw new Exception("Missing fallback");
                 if(!(await Device(Add("cooldown",1))).StartsWith("nas"))throw new Exception("Retried too soon");
-                await Task.Delay(4000,deadline.Token);
+                await Task.Delay(13000,deadline.Token);
                 if(!(await Device(Add("retry",1))).StartsWith("remote"))throw new Exception("No recovery");
+                store.SaveDetectionSettings(settings with {PauseWhenOffline=true});
+                async Task WaitForRoute(string route)
+                {
+                    while(DetectionStatus.Read(paths,store,config)?.Route!=route)
+                        await Task.Delay(100,deadline.Token);
+                }
+                await WaitForRoute("remote");
                 host.Kill(true);
                 await host.WaitForExitAsync(deadline.Token);
-                if(!(await Device(Add("offline",1))).StartsWith("nas"))throw new Exception("Offline fallback");
+                var offline=Add("offline",1);
+                await WaitForRoute("paused");
+                if(store.WithDetection([offline]).Single().Detection?.State is "complete" or "processing")
+                    throw new Exception("Offline clip should remain queued");
+                store.SaveDetectionSettings(settings);
+                await WaitForRoute("local");
+                if(!(await Device(offline)).StartsWith("nas"))throw new Exception("Offline fallback");
+                Console.WriteLine("PASS paused jobs remain queued and resume on NAS after policy change");
                 Console.WriteLine("PASS same-clip fallback, cooldown, remote recovery and disconnected service");
             }
             finally{await service.StopAsync(CancellationToken.None);}

@@ -4,6 +4,25 @@ namespace GimDvr;
 
 public sealed partial class Store
 {
+    // Give previously exhausted clips one more attempt only after the upgraded detector is ready.
+    public int RetryLegacyDetections()
+    {
+        using var db=Open();
+        using var transaction=db.BeginTransaction();
+        using var cmd=db.CreateCommand();
+        cmd.Transaction=transaction;
+        cmd.CommandText="INSERT OR IGNORE INTO settings(key,json) VALUES('motion-analysis-v2-retry','true')";
+        if(cmd.ExecuteNonQuery()==0)return 0;
+        cmd.CommandText="""
+            UPDATE detections SET attempts=2
+            WHERE state IN ('partial','error') AND attempts>=3
+              AND EXISTS (SELECT 1 FROM recordings r WHERE r.id=detections.recordingId
+                          AND r.duration>0 AND r.duration<=180 AND r.bytes BETWEEN 1 AND 268435456)
+            """;
+        var count=cmd.ExecuteNonQuery();
+        transaction.Commit();
+        return count;
+    }
     public object DetectionQueueSnapshot()
     {
         using var db=Open();using var cmd=db.CreateCommand();
@@ -45,8 +64,9 @@ public sealed partial class Store
     {
         using var db=Open();using var cmd=db.CreateCommand();
         cmd.CommandText="""
-        SELECT r.* FROM recordings r LEFT JOIN detections d ON d.recordingId=r.id
-        WHERE d.recordingId IS NULL OR d.state='pending' OR (d.state IN ('error','partial') AND d.attempts<3 AND d.updated<$retry)
+        SELECT r.* FROM detections d INDEXED BY ix_detections_state CROSS JOIN recordings r ON r.id=d.recordingId
+        WHERE d.state IN ('pending','error','partial')
+          AND (d.state='pending' OR (d.attempts<3 AND d.updated<$retry))
         ORDER BY r.start
         """+(oldest?" ASC":" DESC")+",r.id LIMIT 1";
         Param(cmd,"$retry",DateTimeOffset.UtcNow.AddMinutes(-5).ToString("O"));
@@ -55,6 +75,14 @@ public sealed partial class Store
     public void ResetInterruptedDetections()
     {
         using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="UPDATE detections SET state='pending',result=NULL WHERE state='processing'";cmd.ExecuteNonQuery();
+    }
+    public void DeferDetection(string id)
+    {
+        using var db=Open();
+        using var cmd=db.CreateCommand();
+        cmd.CommandText="UPDATE detections SET state='pending',result=NULL,attempts=max(0,attempts-1) WHERE recordingId=$id AND state='processing'";
+        Param(cmd,"$id",id);
+        cmd.ExecuteNonQuery();
     }
     public void SaveDetection(string id,DetectionResult result)
     {

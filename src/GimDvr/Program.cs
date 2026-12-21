@@ -190,6 +190,11 @@ app.MapPost("/api/users",(UserInput input,Store s,HttpContext ctx)=>{var u=s.Sav
 app.MapPut("/api/users/{id}",(string id,UserInput input,Store s,HttpContext ctx)=>{if(!s.Users().Any(u=>u.Id==id))throw new KeyNotFoundException();var u=s.SaveUser(id,input);s.Audit(ctx.User.Identity!.Name!,"user.update",u.Username);return Results.Ok();}).RequireAuthorization("admin");
 app.MapGet("/api/audit",(Store s)=>s.AuditRows()).RequireAuthorization("admin");
 app.MapGet("/api/detection-settings",(Store s,IConfiguration config)=>s.DetectionSettings(config)).RequireAuthorization("admin");
+app.MapGet("/api/detection-status",(Store store,Paths paths,IConfiguration config,HttpContext ctx)=>
+{
+    ctx.Response.Headers.CacheControl="no-store";
+    return new {configured=store.DetectionSettings(config).RemoteUrl!="",status=DetectionStatus.Read(paths,store,config)};
+}).RequireAuthorization("admin");
 app.MapPut("/api/detection-settings",(DetectionUpdate update,Store s,HttpContext ctx)=>{var value=update.Settings();try{s.SaveDetectionSettings(value,update.ApiKey);s.Audit(ctx.User.Identity!.Name!,"detection.settings",System.Text.Json.JsonSerializer.Serialize(value));return Results.Ok(value);}catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}}).RequireAuthorization("admin");
 app.MapGet("/api/stream-settings",(Store s)=>s.StreamSettings()).RequireAuthorization("admin");
 app.MapPut("/api/stream-settings",(LiveStreamSettings value,Store s,HttpContext ctx)=>{try{s.SaveStreamSettings(value);s.Audit(ctx.User.Identity!.Name!,"stream.settings",System.Text.Json.JsonSerializer.Serialize(value));return Results.Ok(value);}catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}}).RequireAuthorization("admin");

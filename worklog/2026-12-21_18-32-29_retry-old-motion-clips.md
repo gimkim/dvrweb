@@ -1,0 +1,9 @@
+# Requeue historical detection failures
+
+Recorded 2026-12-21 18:32:29 +07:00 Bangkok. The user saw old recordings without detection results and reported that MotionService was not receiving them. Reviewed [the previous queue change](2026-12-21_18-24-14_motion-tls-recovery.md), scheduler, local SQLite catalog and detection logs. The scheduler already handled pending jobs and selected the oldest every fourth claim, but 583 partial and 78 error rows from the old NAS detector had exhausted three attempts. Six paths were missing.
+
+Backed up original detection rows to web-data/backups/gimdvr-retry-20261221-183112/retry.json outside the repository. With the configured remote healthy, a guarded local SQLite transaction allowed one additional attempt for 655 existing files by changing only the attempt count to 2. No completed detections or media files were edited by this operation. Existing retry limits apply again after processing. Short or damaged files may still return incomplete results.
+
+The query plan scanned the entire recording catalog and sorted before selecting one job. Added ix_recordings_start_id on recordings(start,id) in Store.cs and applied that index directly on the NAS in WAL mode. The oldest selection used the index and took 16 ms in a local read. The production scheduler reported four remote jobs at 18:32:05. This was a database update with no binary deployment, service restart or browser testing. No Git push.
+
+At 18:33:20, matched 14 historical clip completions against the saved requeue IDs. All returned remote_incomplete, including clips lasting 43.63 and 71.37 seconds whose prior NAS results recorded decode_incomplete. The unclaimed recordings with no detection row dropped from 204 to 155. Four remote jobs were active and zero local. The queue remains active. This confirms dispatch, not complete analysis for damaged or undersampled footage.

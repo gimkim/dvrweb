@@ -38,7 +38,7 @@ dotnet C:\Apps\MotionService\MotionService.dll --urls https://0.0.0.0:7443
 
 อัปเดต GimDvr และ GimDvr.Worker ถ้าใช้ worker แยก ทั้งสองต้องใช้ฐานข้อมูลและโฟลเดอร์ keys เดียวกัน เก็บ runtime ตรวจจับของ NAS ไว้สำหรับสำรอง
 
-ใน **Admin → ระบบและกิจกรรม → ตรวจ Motion / Human** กรอก URL เช่น `https://motion.example.lan:7443` หรือ `https://host/MotionService` สำหรับ IIS โดยไม่ต่อท้าย /health หรือ /analyze กรอก API Key ที่ตรงกับเครื่องประมวลผล ตั้งงานพร้อมกัน 1–4 งาน (เริ่มต้น 1) และเวลาลองใหม่ 1–3600 วินาที (เริ่มต้น 15) แล้วบันทึก ค่าจำนวนงานและความเร็วอ่านบน NAS ใช้แยกกัน การเปลี่ยนจำนวนงานมีผลกับงานถัดไป
+ใน **Admin → ระบบและกิจกรรม → ตรวจ Motion / Human** กรอก URL เช่น `https://motion.example.lan:7443` หรือ `https://host/MotionService` สำหรับ IIS โดยไม่ต่อท้าย /health หรือ /analyze กรอก API Key ที่ตรงกับเครื่องประมวลผล ตั้งงานพร้อมกัน 1–16 งาน (เริ่มต้น 1) และเวลาลองใหม่ 1–3600 วินาที (เริ่มต้น 15) แล้วบันทึก ค่าจำนวนงานและความเร็วอ่านบน NAS ใช้แยกกัน การเปลี่ยนจำนวนงานมีผลกับงานถัดไป
 
 เว้นช่องคีย์ว่างเพื่อใช้คีย์เดิมกับ URL เดิม เมื่อเปลี่ยน URL ให้ใส่คีย์อีกครั้ง ล้าง URL แล้วบันทึกเพื่อกลับไปตรวจบน NAS เท่านั้นและลบคีย์ออกจากการตั้งค่า ระบบเก็บคีย์ด้วย ASP.NET Data Protection ไม่ส่งคืนจาก API และไม่ใช้ URL จากไฟล์ detection-remote.json เก่า
 
@@ -46,7 +46,7 @@ dotnet C:\Apps\MotionService\MotionService.dll --urls https://0.0.0.0:7443
 
 The owner checks authenticated /health on activation (3 s timeout, ready protocol 1). A request failure, timeout or incomplete response sends the same clip to local analysis. While offline, one background check retries at the configured interval with one-second scheduling resolution. New work returns to the service after recovery. If both runtimes are unavailable, jobs stay pending. Shutdown cancellation leaves interrupted recordings pending.
 
-Up to four simultaneous uploads and detector processes per service. Excess uploads receive 429. Each job streams into a generated temporary file outside the web root, removed after processing. FFmpeg identifies the container from its contents. Limits are 256 MiB, 180 seconds of declared video, 110 seconds on the service and 120 seconds on the client. All endpoints require a bearer key. The client disables redirects and uses normal TLS validation unless Dvr:DetectionRemoteCertificateSha256 explicitly pins an unexpired certificate. Update the pin when rotating a pinned certificate.
+Up to 16 simultaneous uploads and detector processes per service. Excess uploads receive 429. Each job streams into a generated temporary file outside the web root, removed after processing. FFmpeg identifies the container from its contents. Limits are 256 MiB, 180 seconds of declared video, 110 seconds on the service and 120 seconds on the client. All endpoints require a bearer key. The client disables redirects and uses normal TLS validation unless Dvr:DetectionRemoteCertificateSha256 explicitly pins an unexpired certificate. Update the pin when rotating a pinned certificate.
 
 ## CUDA and CPU
 
@@ -61,3 +61,9 @@ NAS logs include remote_status, remote_complete and remote_fallback to existing 
 ## Code-only validation
 
 `tests/GimDvr.RemoteChecks`: injected HTTP handlers exercise readiness, upload, failure, recovery, cancellation, incomplete output and TLS pinning. `tests/motion-service-integration.py <runtime>` launches separate loopback fixtures with synthetic footage, actual CUDA and forced CPU/software decoding, authentication/type/size/duration guards, invalid clip handling and temporary-file cleanup. Run `dotnet publish src/MotionService -o artifacts/motion-release` and `dotnet run --project tests/GimDvr.RemoteChecks -- artifacts/motion-release/MotionService.dll` on Windows to test the actual HTTPS host, process pool and SQLite queue with simulated detector responses. None of these checks contacts the production service/cameras. NAS local fallback pipeline is covered by existing DetectionChecks. Performance from synthetic blank video is not a real-camera capacity benchmark.
+
+## การอัปเดตรุ่นตรวจคลิปเก่า
+
+หลัง publish ให้อัปเดตทั้ง MotionService.dll และ Detection/detect.py จากชุดเดียวกัน แล้วเริ่มบริการใหม่ เว็บจะอ่านค่า capacity และ analysisRevision จาก /health ที่ยืนยันตัวตนแล้ว รุ่นเดิมส่งได้สูงสุด 4 งาน รุ่นใหม่รองรับ 16 งานตามจำนวนที่ผู้ดูแลตั้งไว้และทรัพยากรของเครื่อง ตัวตรวจบน NAS ยังตั้งได้ 1–4 งาน
+
+เมื่อพบ analysisRevision 2 ครั้งแรก ระบบให้คลิปที่ตรวจไม่ครบและเคยลองครบจำนวนแล้วอีกหนึ่งครั้ง คลิปที่ข้อมูลภาพขาดหายหรือมีเฟรมไม่พอยังคงแสดงผลไม่ครบ

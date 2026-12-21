@@ -25,8 +25,17 @@ public sealed partial class Store
         CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,username TEXT UNIQUE COLLATE NOCASE,hash TEXT,role TEXT,enabled INTEGER,stamp TEXT);
         CREATE TABLE IF NOT EXISTS recordings(id TEXT PRIMARY KEY,cameraId TEXT,cameraName TEXT,path TEXT UNIQUE,start TEXT,duration REAL,bytes INTEGER);
         CREATE INDEX IF NOT EXISTS ix_recordings_camera_start ON recordings(cameraId,start);
+        CREATE INDEX IF NOT EXISTS ix_recordings_start_id ON recordings(start,id);
         CREATE TABLE IF NOT EXISTS detections(recordingId TEXT PRIMARY KEY,state TEXT NOT NULL,result TEXT,attempts INTEGER NOT NULL DEFAULT 0,updated TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS ix_detections_state ON detections(state,updated);
+        CREATE TRIGGER IF NOT EXISTS queue_recording AFTER INSERT ON recordings BEGIN
+            INSERT OR IGNORE INTO detections(recordingId,state,updated) VALUES(NEW.id,'pending',NEW.start);
+        END;
+        INSERT OR IGNORE INTO detections(recordingId,state,updated)
+        SELECT r.id,'pending',r.start FROM recordings r
+        WHERE NOT EXISTS (SELECT 1 FROM settings WHERE key='detection-queue-initialized')
+          AND NOT EXISTS (SELECT 1 FROM detections d WHERE d.recordingId=r.id);
+        INSERT OR IGNORE INTO settings(key,json) VALUES('detection-queue-initialized','true');
         CREATE TABLE IF NOT EXISTS attempts(key TEXT PRIMARY KEY,failures INTEGER,until TEXT);
         CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT,time TEXT,actor TEXT,action TEXT,detail TEXT);
         """;

@@ -18,7 +18,10 @@ await remote.Probe(default);Check(remote.Available,"health accepts authenticated
 var result=await remote.Analyze(clip,default);Check(result is {State:"complete",Device:"CUDA"}&&fake.Bytes==3,"successful streamed upload preserves CUDA result");
 fake.Mode="fail";Check(await remote.Analyze(clip,default) is null&&!remote.Available&&events.Contains("remote_fallback"),"remote failure returns same-job local fallback and marks offline");
 fake.Mode="ok";await remote.Probe(default);Check(remote.Available,"later poll restores remote eligibility");
-fake.Mode="partial";Check(await remote.Analyze(clip,default) is null,"partial remote output does not become negative or completed");
+fake.Mode="partial";
+Check(await remote.Analyze(clip,default,true) is {State:"partial",Motion:null,Human:null} && remote.Available,
+    "incomplete clip stays unknown and does not pause the remote queue");
+Check(await remote.Analyze(clip,default) is null,"partial remote output does not become negative or completed");
 fake.Mode="ok";await remote.Probe(default);fake.Mode="cancel";using(var cancel=new CancellationTokenSource(30))
 {try{await remote.Analyze(clip,cancel.Token);throw new Exception("Cancellation swallowed");}catch(OperationCanceledException){Console.WriteLine("PASS owner cancellation does not start local fallback");}}
 fake.Mode="wrongProtocol";await remote.Probe(default);Check(!remote.Available,"wrong protocol rejected");

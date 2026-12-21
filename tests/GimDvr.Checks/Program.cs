@@ -223,10 +223,10 @@ Check(claims.All(r=>r is not null)&&claims.Select(r=>r!.Id).Distinct().Count()==
 Check(store.DetectionSettings(config)==new DetectionSettings(),"detection settings default to compatible runtime policy");
 store.SaveDetectionSettings(new(2,0));
 Check(store.DetectionSettings(config)==new DetectionSettings(2,0),"detection workers and unlimited read speed persist");
-foreach(var invalid in new[]{new DetectionSettings(0,4),new DetectionSettings(5,4),new DetectionSettings(2,-1),new DetectionSettings(2,33),new DetectionSettings(2,double.NaN),new DetectionSettings(RemoteWorkers:0),new DetectionSettings(RemoteWorkers:5),new DetectionSettings(RetrySeconds:0),new DetectionSettings(RetrySeconds:3601)}){try{store.SaveDetectionSettings(invalid);throw new Exception("Accepted invalid detection setting");}catch(ArgumentException){}}
+foreach(var invalid in new[]{new DetectionSettings(0,4),new DetectionSettings(5,4),new DetectionSettings(2,-1),new DetectionSettings(2,33),new DetectionSettings(2,double.NaN),new DetectionSettings(RemoteWorkers:0),new DetectionSettings(RemoteWorkers:17),new DetectionSettings(RetrySeconds:0),new DetectionSettings(RetrySeconds:3601)}){try{store.SaveDetectionSettings(invalid);throw new Exception("Accepted invalid detection setting");}catch(ArgumentException){}}
 Check(store.DetectionSettings(config)==new DetectionSettings(2,0),"invalid detection settings leave saved configuration intact");
 var motionKey=Guid.NewGuid().ToString("N");
-var motionSettings=new DetectionSettings(2,0,"https://server/MotionService",4,5);
+var motionSettings=new DetectionSettings(2,0,"https://server/MotionService",16,5);
 store.SaveDetectionSettings(motionSettings,motionKey);
 Check(store.DetectionSettings(config)==motionSettings&&!JsonSerializer.Serialize(store.DetectionSettings(config)).Contains(motionKey),"remote settings persist without exposing the API key");
 foreach(var url in new[]{"http://server","https://user:pass@server","https://server/path?key=x","https://server/#fragment","invalid"})

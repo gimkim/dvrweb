@@ -222,3 +222,17 @@
 - [2026-12-21_17-57-22_motion-service-routing.md](2026-12-21_17-57-22_motion-service-routing.md) — Optional Motion Service, admin limits and NAS fallback.
 
 - [2026-12-21_18-03-14_motion-iis-publish.md](2026-12-21_18-03-14_motion-iis-publish.md) — Git publication and local MotionService IIS installation.
+
+- [2026-12-21_18-06-40_deploy-motion-routing.md](2026-12-21_18-06-40_deploy-motion-routing.md) — NAS deployment of configurable Motion/Human analysis.
+
+- [2026-12-21_18-09-24_motion-routing-status.md](2026-12-21_18-09-24_motion-routing-status.md) — passive MotionService routing check.
+
+- [2026-12-21_18-16-15_motion-status-pause.md](2026-12-21_18-16-15_motion-status-pause.md) — live MotionService status, connection errors and offline policy.
+
+- [2026-12-21_18-20-53_motion-tls.md](2026-12-21_18-20-53_motion-tls.md) — MotionService TLS diagnosis and certificate verification.
+
+- [2026-12-21_18-24-14_motion-tls-recovery.md](2026-12-21_18-24-14_motion-tls-recovery.md) — confirmed certificate pin and CUDA processing on MotionService.
+
+- [2026-12-21_18-32-29_retry-old-motion-clips.md](2026-12-21_18-32-29_retry-old-motion-clips.md) — retry old NAS detection failures on MotionService and index queue selection.
+
+- [2026-12-21_18-43-03_motion-v2-sampling.md](2026-12-21_18-43-03_motion-v2-sampling.md) — MotionService concurrency and historical clip sampling.

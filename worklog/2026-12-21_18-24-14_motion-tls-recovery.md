@@ -1,0 +1,11 @@
+# Confirmed MotionService certificate and recovery
+
+Recorded 2026-12-21 18:24:14 +07:00 Bangkok. The user confirmed the fingerprint from [TLS diagnosis](2026-12-21_18-20-53_motion-tls.md). Rechecked the configured HTTPS destination, IP SAN, validity, exact SHA-256 and original config backup. Set Dvr:DetectionRemoteCertificateSha256 in the NAS GimDVR appsettings.Production.json only. Backup in web-setup/GimDvr/backup-motion-tls-20261221-1820. No application code change or binary deployment. Certificate rotation requires replacing the confirmed pin.
+
+Restarted GimDVR beginning 18:22:17. File replacement carried restrictive permissions and initially caused IIS 500.30. Restored inherited access on that file, then IIS health returned 200. A brief recording gap is possible. Three live paths received increasing bytes. After an initial HTTP 503 the existing retry policy obtained ready at 18:23:31. CUDA remote_complete and clip_finish complete occurred at 18:23:43, 18:23:51 and 18:24:00. Scheduler at 18:24:04 reported one remote job and zero local jobs. No browser or device tests. No outstanding TLS issue observed.
+
+Follow-up in the same request. The first check at 18:24:04 raced a failed analysis. The connection recovered automatically at 18:24:35 but the same 1.8-second clip repeatedly failed validation and blocked the remote queue. With pause-on-outage enabled, the client now records incomplete clip results as unknown or failed under the existing bounded per-clip retry policy. A real connection failure still pauses the queue. The scheduler also stops claiming new work when its selected remote becomes unavailable.
+
+Changed DetectionService.cs, RemoteDetection.cs and the RemoteChecks handler fixture. All 12 handler checks passed. The build retained the installed SQLite and MediaMTX patches. Backed up the active DLL and PDB to web-setup/GimDvr/backup-motion-queue-20261221. Deployed the two files with hash verification 18:26:41–18:26:54. DLL SHA256 D536BDB3AD092C899CE65E5D94FB035A071BEBC09BC7144FD6D388262D1B0730. IIS returned 200.
+
+At 18:27:38 the same 1.8-second clip was recorded as partial. The next 60-second clip completed on remote CUDA at 18:27:49. Three live paths continued receiving data. No Git push.

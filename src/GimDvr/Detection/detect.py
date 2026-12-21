@@ -86,18 +86,27 @@ class Summary:
         self.last_person_frame = -100
         self.recent_person = False
         self.human_error = person.error
+        self.last_frame = None
 
     def update(self, frame):
         moving = self.detector.update(frame)
         self.motion |= moving
         self.frames += 1
+        if self.samples < 2:
+            self.last_frame = frame
         # 1fps when moving/recently occupied; idle scan every5s, including the first frame.
         interval = FPS if moving or self.recent_person else FPS * 5
-        if self.person.compiled is not None and not self.human_error and self.frames - self.last_person_frame >= interval:
+        if self.frames - self.last_person_frame >= interval:
+            self.sample_person(frame)
+
+    def sample_person(self, frame):
+        if self.person.compiled is not None and not self.human_error:
             self.last_person_frame = self.frames
             try:
                 score = self.person.score(frame)
                 self.samples += 1
+                if self.samples >= 2:
+                    self.last_frame = None
                 self.confidence = max(self.confidence, score)
                 self.person_hits = self.person_hits + 1 if score >= 0.60 else 0
                 self.recent_person = score >= 0.45
@@ -107,24 +116,33 @@ class Summary:
 
     def result(self, duration, decoder, decode_ok):
         # Accept rounding by at most one sample; missing/truncated tails must never become negatives.
-        complete = decode_ok and self.frames >= max(2, int(duration * FPS) - 1)
+        complete = decode_ok and self.frames >= max(3, int(duration * FPS) - 1)
+        # A quiet clip may end before the second idle scan. Use its final distinct sample.
+        if complete and self.samples == 1 and self.last_person_frame < self.frames:
+            self.sample_person(self.last_frame)
         human_complete = complete and self.samples >= 2 and not self.human_error
         state = "complete" if complete and human_complete else "partial" if self.frames else "error"
         return dict(state=state, motion=True if self.motion else False if complete else None,
                     human=True if self.human else False if human_complete else None,
                     frames=self.frames, humanSamples=self.samples, confidence=round(self.confidence, 4),
                     device=self.person.device, decoder=decoder,
-                    error=self.human_error or (None if complete else "decode_incomplete"), version=getattr(self.person, "version", "nas-person-v1"))
+                    error=self.human_error or (None if human_complete else "insufficient_samples" if decode_ok and self.frames < 3 else "decode_incomplete"),
+                    version=getattr(self.person, "version", "nas-person-v1"))
 
 
-def decode(ffmpeg, path, duration, person, hardware, decoder="d3d11va", readrate=4):
-    args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-xerror", "-nostdin", "-threads", "1", "-filter_threads", "1"]
+def decode(ffmpeg, path, duration, person, hardware, decoder="d3d11va", readrate=4, recover=False):
+    args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1", "-filter_threads", "1"]
+    if not recover:
+        args.append("-xerror")
     if readrate > 0:
         args += ["-readrate", str(readrate)]
     if hardware:
         args += ["-hwaccel", decoder]
+    # Tiny clips need real source frames for the background and two motion comparisons.
+    sampling = "" if duration < 1.5 else f"fps={FPS},"
     args += ["-i", path, "-t", str(min(duration + 1, 180)), "-map", "0:v:0", "-an", "-sn", "-dn",
-             "-vf", f"fps={FPS},scale={WIDTH}:{HEIGHT}:flags=fast_bilinear", "-pix_fmt", "bgr24", "-threads", "1", "-f", "rawvideo", "pipe:1"]
+             "-vf", f"{sampling}scale={WIDTH}:{HEIGHT}:flags=fast_bilinear", "-fps_mode", "passthrough",
+             "-pix_fmt", "bgr24", "-threads", "1", "-f", "rawvideo", "pipe:1"]
     flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0
     summary = Summary(person)
     process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags)
@@ -178,9 +196,12 @@ def main():
                 print(json.dumps(dict(state="error", error="file_unavailable")), flush=True)
                 continue
             result = decode(options.ffmpeg, request["path"], duration, person, hardware, options.decoder, request.get("readrate", options.readrate))
-            if hardware and result["frames"] == 0:
-                hardware = False  # Do not repeatedly initialize a broken device for every clip.
-                result = decode(options.ffmpeg, request["path"], duration, person, False, options.decoder, request.get("readrate", options.readrate))
+            if result["error"] in ("decode_incomplete", "insufficient_samples"):
+                # Retry damaged packets in software. Require the same coverage as the first pass.
+                retry = decode(options.ffmpeg, request["path"], duration, person, False,
+                               options.decoder, request.get("readrate", options.readrate), recover=True)
+                if retry["state"] == "complete" or retry["frames"] > result["frames"]:
+                    result = retry
         except Exception:
             result = dict(state="error", error="analysis_failed")
         print(json.dumps(result, allow_nan=False), flush=True)

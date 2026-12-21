@@ -222,3 +222,7 @@ Latest user choice2026-10-01 20:00 supersedes HEVC decision: all3 cameras/source
 - Track native media tools independently of NuGet. Before updating them, verify advisory fixed builds and test copy-only live/recording paths with representative camera media. Keep control interfaces local and unused protocols disabled. See the [security review](worklog/2026-12-11_16-23-30_dependency-security-review.md).
 
 2026-12-21 supersedes 1.10.5 local-only detection. Blank admin URL keeps NAS detection. An explicitly configured HTTPS Motion Service receives completed clips with automatic same-clip NAS fallback. Admin controls remote jobs and offline retry delay. Keep the API key protected and bound to the URL. See [worklog](worklog/2026-12-21_17-57-22_motion-service-routing.md).
+
+MotionService offline policy (2026-12-21). The administrator can choose NAS fallback (default) or pause detection and queue clips until the remote service recovers. An empty URL uses the NAS. See [status and policy](worklog/2026-12-21_18-16-15_motion-status-pause.md).
+
+MotionService supports up to 16 remote jobs with a four-job ceiling on legacy hosts. Revision 2 signals the one-time historical retry. Short or damaged clips still require sufficient samples. See [deployment and verification](worklog/2026-12-21_18-43-03_motion-v2-sampling.md).

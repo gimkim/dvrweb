@@ -21,7 +21,8 @@ app.Use(async(ctx,next)=>
     if(!CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(supplied)),SHA256.HashData(Encoding.UTF8.GetBytes("Bearer "+expected)))){ctx.Response.StatusCode=401;return;}
     ctx.Response.Headers.CacheControl="no-store";await next();
 });
-app.MapGet("/health",(Engine engine)=>Results.Json(new{ready=engine.Ready,protocol=1,device=engine.Device},statusCode:engine.Ready?200:503));
+app.MapGet("/health",(Engine engine)=>Results.Json(new{ready=engine.Ready,protocol=1,device=engine.Device,
+    capacity=Engine.Capacity,analysisRevision=2},statusCode:engine.Ready?200:503));
 app.MapPost("/analyze",async(HttpContext ctx,Engine engine)=>
 {
     if(!double.TryParse(ctx.Request.Query["duration"],NumberStyles.Float,CultureInfo.InvariantCulture,out var duration)||!double.IsFinite(duration)||duration<=0||duration>180)return Results.BadRequest(new{error="invalid_duration"});
@@ -55,7 +56,7 @@ await app.RunAsync();
 
 sealed class Engine:IHostedService,IAsyncDisposable
 {
-    const int Capacity=4;
+    public const int Capacity=16;
     public readonly SemaphoreSlim Gate=new(Capacity,Capacity);
     readonly System.Collections.Concurrent.ConcurrentQueue<DetectionProcess> idle=new();
     readonly Func<DetectionProcess> create;
