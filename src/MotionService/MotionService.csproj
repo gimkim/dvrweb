@@ -5,6 +5,7 @@
   <Compile Include="../GimDvr/DetectionResult.cs" Link="DetectionResult.cs" />
   <Compile Include="../GimDvr/DetectionLog.cs" Link="DetectionLog.cs" />
   <Compile Include="../GimDvr/ProcessJob.cs" Link="ProcessJob.cs" />
+  <Content Include="shared_detector.py" Link="Detection/shared_detector.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   <Content Include="../GimDvr/Detection/*.py" Link="Detection/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
  </ItemGroup>
 </Project>

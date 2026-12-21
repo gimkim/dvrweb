@@ -9,27 +9,35 @@ public sealed class DetectionProcess(string python,string script,string model,st
     Process? process;
     IDisposable? job;
     Task? drain;
+    internal Process Start(int jobs=0)
+    {
+        if(process is not null)return process;
+        var start=new ProcessStartInfo(python){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+        foreach(var a in new[]{"-u",script,"--model",model,"--ffmpeg",ffmpeg,"--device",device})start.ArgumentList.Add(a);
+        if(cuda)foreach(var a in new[]{"--backend","onnx","--decoder",decoder,"--readrate","0"})start.ArgumentList.Add(a);
+        if(cuda&&!string.IsNullOrWhiteSpace(cudaDirectory))
+        {
+            start.Environment["MOTION_CUDA_DLL_DIRECTORY"]=cudaDirectory;
+            start.Environment.TryGetValue("PATH",out var inheritedPath);
+            start.Environment["PATH"]=cudaDirectory+Path.PathSeparator+inheritedPath;
+        }
+        if(jobs>0)
+        {
+            start.ArgumentList.Add("--jobs");
+            start.ArgumentList.Add(jobs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        process=new(){StartInfo=start};process.Start();
+        drain=process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+        job=ProcessJob.Attach(process);
+        try{process.PriorityClass=ProcessPriorityClass.BelowNormal;}catch{}
+        events?.Invoke("process_start",new{childPid=process.Id});
+        return process;
+    }
     public async Task<JsonElement> Request(object request,CancellationToken ct)
     {
         try
         {
-            if(process is null)
-            {
-                var start=new ProcessStartInfo(python){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
-                foreach(var a in new[]{"-u",script,"--model",model,"--ffmpeg",ffmpeg,"--device",device})start.ArgumentList.Add(a);
-                if(cuda)foreach(var a in new[]{"--backend","onnx","--decoder",decoder,"--readrate","0"})start.ArgumentList.Add(a);
-                if(cuda&&!string.IsNullOrWhiteSpace(cudaDirectory))
-                {
-                    start.Environment["MOTION_CUDA_DLL_DIRECTORY"]=cudaDirectory;
-                    start.Environment.TryGetValue("PATH",out var inheritedPath);
-                    start.Environment["PATH"]=cudaDirectory+Path.PathSeparator+inheritedPath;
-                }
-                process=new(){StartInfo=start};process.Start();
-                drain=process.StandardError.BaseStream.CopyToAsync(Stream.Null);
-                job=ProcessJob.Attach(process);
-                try{process.PriorityClass=ProcessPriorityClass.BelowNormal;}catch{}
-                events?.Invoke("process_start",new{childPid=process.Id});
-            }
+            var process=Start();
             await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request).AsMemory(),ct);
             await process.StandardInput.FlushAsync(ct);
             var line=await process.StandardOutput.ReadLineAsync(ct)??throw new IOException("Detector exited");

@@ -15,27 +15,33 @@ static class RoutingFixture
     // Stand in for detect.py on both hosts, keeping the real process, HTTP and SQLite boundaries.
     public static async Task Detector(bool remote)
     {
-        while(Console.ReadLine() is string line)
+        var allStarted=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int started=0;
+        async Task Reply(JsonElement message)
         {
-            using var input=JsonDocument.Parse(line);
-            if(input.RootElement.TryGetProperty("kind",out _))
-                Console.WriteLine("""{"ready":true,"device":"fixture"}""");
+            var request=remote?message.GetProperty("request"):message;
+            object result;
+            if(request.TryGetProperty("kind",out _))result=new{ready=true,device="fixture"};
             else
             {
-                var bytes=File.ReadAllBytes(input.RootElement.GetProperty("path").GetString()!);
-                // Hold the first batch until all six processes have accepted a job.
-                if(remote && bytes[0]==2)
+                var bytes=File.ReadAllBytes(request.GetProperty("path").GetString()!);
+                if(remote && bytes[0]>=2)
                 {
-                    var folder=AppContext.BaseDirectory;
-                    File.WriteAllText(Path.Combine(folder,$"started-{Environment.ProcessId}.flag"),"");
-                    using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                    while(Directory.GetFiles(folder,"started-*.flag").Length<6)
-                        await Task.Delay(50,timeout.Token);
+                    if(Interlocked.Increment(ref started)==6)allStarted.TrySetResult();
+                    await allStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                    await Task.Delay((8-bytes[0])*80);
                 }
                 var state=remote && bytes[0]==0?"partial":"complete";
-                Console.WriteLine(JsonSerializer.Serialize(new DetectionResult(state,true,false,12,2,
-                    Device:(remote?"remote":"nas")+Environment.ProcessId),JsonSerializerOptions.Web));
+                result=new DetectionResult(state,true,false,12,2,Confidence:bytes[0]/10.0,
+                    Device:(remote?"remote":"nas")+Environment.ProcessId);
             }
+            object reply=remote?new{id=message.GetProperty("id"),result}:result;
+            Console.WriteLine(JsonSerializer.Serialize(reply,JsonSerializerOptions.Web));
+        }
+        while(Console.ReadLine() is string line)
+        {
+            var message=JsonSerializer.Deserialize<JsonElement>(line);
+            if(!message.TryGetProperty("cancel",out _))_ = Reply(message);
         }
     }
 
@@ -86,7 +92,7 @@ static class RoutingFixture
                     await Task.Delay(50,deadline.Token);
                 }
             }
-            var batch=Enumerable.Range(0,6).Select(i=>Add("job"+i,2)).ToArray();
+            var batch=Enumerable.Range(0,6).Select(i=>Add("job"+i,(byte)(i+2))).ToArray();
             for(int i=0;i<3;i++)store.SaveDetection(batch[0].Id,new("processing"));
             store.SaveDetection(batch[0].Id,new("partial"));
             if(store.RetryLegacyDetections()!=1 || store.RetryLegacyDetections()!=0)
@@ -97,9 +103,12 @@ static class RoutingFixture
             try
             {
                 var devices=await Task.WhenAll(batch.Select(Device));
-                if(devices.Any(name=>!name.StartsWith("remote"))||devices.Distinct().Count()!=6)
-                    throw new Exception("Expected more than four parallel processes");
-                Console.WriteLine("PASS six remote jobs with one NAS worker and one-time legacy retry");
+                if(devices.Any(name=>!name.StartsWith("remote"))||devices.Distinct().Count()!=1)
+                    throw new Exception("Expected one shared detector");
+                for(int i=0;i<batch.Length;i++)
+                    if(store.WithDetection([batch[i]]).Single().Detection?.Confidence!=(i+2)/10.0)
+                        throw new Exception("Detector reply was assigned to the wrong clip");
+                Console.WriteLine("PASS six out-of-order remote jobs with one shared process and one-time legacy retry");
                 if(!(await Device(Add("partial",0))).StartsWith("nas"))throw new Exception("Missing fallback");
                 if(!(await Device(Add("cooldown",1))).StartsWith("nas"))throw new Exception("Retried too soon");
                 await Task.Delay(13000,deadline.Token);

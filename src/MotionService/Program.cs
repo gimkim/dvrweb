@@ -58,11 +58,11 @@ sealed class Engine:IHostedService,IAsyncDisposable
 {
     public const int Capacity=16;
     public readonly SemaphoreSlim Gate=new(Capacity,Capacity);
-    readonly System.Collections.Concurrent.ConcurrentQueue<DetectionProcess> idle=new();
+    volatile SharedDetector? detector;
     readonly Func<DetectionProcess> create;
     public readonly string Incoming;
     public readonly DetectionLog Events;
-    public volatile bool Ready;
+    public bool Ready=>detector is {Failed:false};
     public string? Device;
     readonly CancellationTokenSource stop=new();
     Task? health;
@@ -83,46 +83,39 @@ sealed class Engine:IHostedService,IAsyncDisposable
             {
                 if(!Ready&&await Gate.WaitAsync(0,stop.Token))
                 {
+                    SharedDetector? candidate=null;
                     try
                     {
+                        await Drain();
+                        candidate=new SharedDetector(create());
+                        candidate.Start();
                         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);timeout.CancelAfter(TimeSpan.FromSeconds(60));
-                        var result=await Request(new{kind="health"},timeout.Token);
-                        Ready=result.GetProperty("ready").GetBoolean();Device=result.GetProperty("device").GetString();
+                        var result=await candidate.Request(new{kind="health"},timeout.Token);
+                        if(!result.GetProperty("ready").GetBoolean())throw new IOException("Detector unavailable");
+                        Device=result.GetProperty("device").GetString();
+                        detector=candidate;
+                        candidate=null;
                         Events.Write("engine_health",new{ready=Ready,device=Device});
                     }
-                    catch(Exception e){Ready=false;Events.Write("engine_error",new{errorType=e.GetType().Name});}
-                    finally{Gate.Release();}
+                    catch(Exception e){Events.Write("engine_error",new{errorType=e.GetType().Name});}
+                    finally{if(candidate!=null)await candidate.DisposeAsync();Gate.Release();}
                 }
                 await Task.Delay(TimeSpan.FromSeconds(15),stop.Token);
             }
         }
         catch(OperationCanceledException) when(stop.IsCancellationRequested){}
     }
-    // The admission gate covers both uploads and inference. A process handles one request at a time.
-    async Task<JsonElement> Request(object request,CancellationToken ct)
-    {
-        var detector=idle.TryDequeue(out var worker)?worker:create();
-        try
-        {
-            var result=await detector.Request(request,ct);
-            if((result.TryGetProperty("ready",out var ready)&&!ready.GetBoolean()) ||
-               (result.TryGetProperty("error",out var error)&&error.GetString() is "model_unavailable" or "inference_failed"))
-                throw new IOException("Detector unavailable");
-            idle.Enqueue(detector);
-            return result;
-        }
-        catch
-        {
-            Ready=false;
-            await detector.DisposeAsync();
-            throw;
-        }
-    }
     public async Task<DetectionResult> Analyze(string path,double duration,CancellationToken ct)
     {
-        var result=await Request(new{path,duration},ct);
+        var current=detector??throw new IOException("Detector unavailable");
+        var result=await current.Request(new{path,duration},ct);
         var parsed=result.Deserialize<DetectionResult>(new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new IOException("Invalid result");
-        Device=parsed.Device;
+        if(parsed.Error is "model_unavailable" or "inference_failed")
+        {
+            current.Fail();
+            throw new IOException("Detector unavailable");
+        }
+        if(parsed.Device!=null)Device=parsed.Device;
         return parsed;
     }
     public async Task StopAsync(CancellationToken ct)
@@ -134,7 +127,9 @@ sealed class Engine:IHostedService,IAsyncDisposable
     }
     async Task Drain()
     {
-        while(idle.TryDequeue(out var detector))await detector.DisposeAsync();
+        var current=detector;
+        detector=null;
+        if(current!=null)await current.DisposeAsync();
     }
     public async ValueTask DisposeAsync()
     {

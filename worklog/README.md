@@ -236,3 +236,9 @@
 - [2026-12-21_18-32-29_retry-old-motion-clips.md](2026-12-21_18-32-29_retry-old-motion-clips.md) — retry old NAS detection failures on MotionService and index queue selection.
 
 - [2026-12-21_18-43-03_motion-v2-sampling.md](2026-12-21_18-43-03_motion-v2-sampling.md) — MotionService concurrency and historical clip sampling.
+
+- [2026-12-21_18-48-00_motion-v2-local-iis.md](2026-12-21_18-48-00_motion-v2-local-iis.md) — Local MotionService revision 2 deployment and checks.
+
+- [2026-12-21_18-55-08_motion-idle-vram.md](2026-12-21_18-55-08_motion-idle-vram.md) — Measured idle GPU memory for the local detector pool.
+
+- [2026-12-21_18-58-38_shared-motion-model.md](2026-12-21_18-58-38_shared-motion-model.md) — Shared GPU inference for concurrent MotionService jobs.

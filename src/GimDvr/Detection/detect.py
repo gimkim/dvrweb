@@ -130,7 +130,7 @@ class Summary:
                     version=getattr(self.person, "version", "nas-person-v1"))
 
 
-def decode(ffmpeg, path, duration, person, hardware, decoder="d3d11va", readrate=4, recover=False):
+def decode(ffmpeg, path, duration, person, hardware, decoder="d3d11va", readrate=4, recover=False, job=None):
     args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1", "-filter_threads", "1"]
     if not recover:
         args.append("-xerror")
@@ -147,6 +147,8 @@ def decode(ffmpeg, path, duration, person, hardware, decoder="d3d11va", readrate
     summary = Summary(person)
     process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags)
     try:
+        if job is not None:
+            job.attach(process)
         frame_bytes = WIDTH * HEIGHT * 3
         while True:
             data = process.stdout.read(frame_bytes)
@@ -160,6 +162,25 @@ def decode(ffmpeg, path, duration, person, hardware, decoder="d3d11va", readrate
             process.kill()
         process.wait()
         process.stdout.close()
+        if job is not None:
+            job.detach()
+
+
+def analyze(options, request, person, job=None):
+    hardware = os.name == "nt" and options.decoder != "cpu"
+    duration = float(request["duration"])
+    if not 0 < duration <= 180:
+        return dict(state="error", error="invalid_duration")
+    if not os.path.isfile(request["path"]):
+        return dict(state="error", error="file_unavailable")
+    rate = request.get("readrate", options.readrate)
+    result = decode(options.ffmpeg, request["path"], duration, person, hardware, options.decoder, rate, job=job)
+    if result["error"] in ("decode_incomplete", "insufficient_samples") and not (job and job.cancelled):
+        retry = decode(options.ffmpeg, request["path"], duration, person, False,
+                       options.decoder, rate, recover=True, job=job)
+        if retry["state"] == "complete" or retry["frames"] > result["frames"]:
+            result = retry
+    return result
 
 
 def main():
@@ -170,7 +191,13 @@ def main():
     parser.add_argument("--backend", choices=["openvino", "onnx"], default="openvino")
     parser.add_argument("--decoder", choices=["d3d11va", "cuda", "cpu"], default="d3d11va")
     parser.add_argument("--readrate", type=float, default=4)
+    parser.add_argument("--jobs", type=int, default=0)
     options = parser.parse_args()
+    if options.jobs:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from shared_detector import serve
+        serve(options, analyze)
+        return
     with contextlib.redirect_stdout(sys.stderr):
         if options.backend == "onnx":
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -178,7 +205,6 @@ def main():
             person = OnnxPerson(options.model, options.device)
         else:
             person = Person(options.model, options.device)
-    hardware = os.name == "nt" and options.decoder != "cpu"
     for line in sys.stdin:
         try:
             request = json.loads(line)
@@ -188,20 +214,7 @@ def main():
                         person.score(np.zeros((HEIGHT, WIDTH, 3), np.uint8))
                 print(json.dumps(dict(ready=person.compiled is not None and not person.error, device=person.device)), flush=True)
                 continue
-            duration = float(request["duration"])
-            if not 0 < duration <= 180:
-                print(json.dumps(dict(state="error", error="invalid_duration")), flush=True)
-                continue
-            if not os.path.isfile(request["path"]):
-                print(json.dumps(dict(state="error", error="file_unavailable")), flush=True)
-                continue
-            result = decode(options.ffmpeg, request["path"], duration, person, hardware, options.decoder, request.get("readrate", options.readrate))
-            if result["error"] in ("decode_incomplete", "insufficient_samples"):
-                # Retry damaged packets in software. Require the same coverage as the first pass.
-                retry = decode(options.ffmpeg, request["path"], duration, person, False,
-                               options.decoder, request.get("readrate", options.readrate), recover=True)
-                if retry["state"] == "complete" or retry["frames"] > result["frames"]:
-                    result = retry
+            result = analyze(options, request, person)
         except Exception:
             result = dict(state="error", error="analysis_failed")
         print(json.dumps(result, allow_nan=False), flush=True)

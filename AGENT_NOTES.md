@@ -226,3 +226,5 @@ Latest user choice2026-10-01 20:00 supersedes HEVC decision: all3 cameras/source
 MotionService offline policy (2026-12-21). The administrator can choose NAS fallback (default) or pause detection and queue clips until the remote service recovers. An empty URL uses the NAS. See [status and policy](worklog/2026-12-21_18-16-15_motion-status-pause.md).
 
 MotionService supports up to 16 remote jobs with a four-job ceiling on legacy hosts. Revision 2 signals the one-time historical retry. Short or damaged clips still require sufficient samples. See [deployment and verification](worklog/2026-12-21_18-43-03_motion-v2-sampling.md).
+
+2026-12-21 MotionService now shares one YOLOX session across up to 16 concurrent clips. Publish the host and Python files including Detection/shared_detector.py together. See [worklog](worklog/2026-12-21_18-58-38_shared-motion-model.md).
