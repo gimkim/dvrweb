@@ -95,6 +95,25 @@ File.WriteAllText(own,"owned fixture");File.WriteAllText(unrelated,"uncatalogued
 store.AddRecording(new("old","fixture","Synthetic",own,DateTimeOffset.UtcNow.AddDays(-10),60,13));
 typeof(MediaService).GetMethod("Retain",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(media,[new List<Camera>{cam with{RetentionDays=1}}]);
 Check(!File.Exists(own)&&File.Exists(unrelated),"retention only deletes catalogued app clips");
+{
+ var csv=Path.Combine(paths.Manifests,"open.csv");
+ File.WriteAllText(Path.ChangeExtension(csv,".json"),JsonSerializer.Serialize(new{CameraId="open",CameraName="Open",Root=folder,Csv=csv,Session="open"}));
+ using var writer=new StreamWriter(new FileStream(csv,FileMode.Create,FileAccess.Write,FileShare.ReadWrite)){AutoFlush=true};
+ var stale=new FileInfo(csv);
+ Check(stale.Length==0,"cache empty directory entry before FFmpeg writes");
+ void ScanOpen()=>typeof(MediaService).GetMethod("IndexManifests",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(media,[new[]{stale},new HashSet<string>{csv}]);
+ writer.WriteLine("20260101T000100.mp4,0,60");
+ ScanOpen();
+ Check(store.Recordings("open").Count==1,"open manifest uses handle length despite stale directory entry");
+ File.WriteAllText(Path.Combine(folder,"20260101T000200.mp4"),"second fixture");
+ writer.Write("20260101T000200.mp4,60,12");
+ ScanOpen();
+ Check(store.Recordings("open").Count==1,"incomplete row waits for newline");
+ writer.WriteLine("0");
+ ScanOpen();
+ ScanOpen();
+ Check(store.Recordings("open") is {Count:2} completed && completed.All(r=>r.Duration==60),"appended row indexed once with complete duration");
+}
 if(args.Length>0)
 {
  var ffmpeg=args[0];var source=Path.Combine(root,"synthetic.mp4");

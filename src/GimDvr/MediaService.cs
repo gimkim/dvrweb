@@ -21,6 +21,7 @@ public sealed partial class MediaService(Store store,CameraClient cameras,Paths 
     sealed class Run(Camera camera,Process process,string live,IDisposable? job)
     {
         public int WebRtcPort;
+        public string? RecordingCsv;
         public string Overview = live;
         public Camera Camera = camera;
         public Process Process = process;
@@ -145,13 +146,14 @@ public sealed partial class MediaService(Store store,CameraClient cameras,Paths 
         var rtcPort=((System.Net.IPEndPoint)rtcSocket.Client.LocalEndPoint!).Port;rtcSocket.Close();
         Add(WebRtcPublishArguments("camera-"+rtcPort));
         Add(OverviewArguments(live));
+        string? csv=null;
         if(c.RecordingEnabled)
         {
             ValidateRecordingRoot(c.RecordingRoot);
             var root=Path.Combine(Path.GetFullPath(c.RecordingRoot),"gimdvr-"+c.Id);Directory.CreateDirectory(root);
             // Unique session folder prevents replacement of any existing recording.
             var folder=Path.Combine(root,session);Directory.CreateDirectory(folder);
-            var csv=Path.Combine(paths.Manifests,c.Id+"-"+session+".csv");
+            csv=Path.Combine(paths.Manifests,c.Id+"-"+session+".csv");
             Manifest manifest=new(c.Id,c.Name,folder,csv,session);
             File.WriteAllText(Path.ChangeExtension(csv,".json"),JsonSerializer.Serialize(manifest));
             Add(RecordingArguments(csv,folder,rtspInput:true));
@@ -166,7 +168,7 @@ public sealed partial class MediaService(Store store,CameraClient cameras,Paths 
         };
         if(!process.Start())throw new InvalidOperationException("เริ่ม FFmpeg ไม่สำเร็จ");
         IDisposable? job=null;
-        try{job=ProcessJob.Attach(process);process.BeginErrorReadLine();var run=new Run(c,process,live,job){WebRtcPort=rtcPort};runs[c.Id]=run;
+        try{job=ProcessJob.Attach(process);process.BeginErrorReadLine();var run=new Run(c,process,live,job){WebRtcPort=rtcPort,RecordingCsv=csv};runs[c.Id]=run;
             errors.TryRemove(c.Id,out _);}
         catch{process.Kill(true);process.Dispose();job?.Dispose();throw;}
     }
@@ -227,16 +229,35 @@ public sealed partial class MediaService(Store store,CameraClient cameras,Paths 
     }
     void IndexCompleted()
     {
-        foreach(var csv in new DirectoryInfo(paths.Manifests).EnumerateFiles("*.csv"))
+        var active=runs.Values.Select(r=>r.RecordingCsv).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        IndexManifests(new DirectoryInfo(paths.Manifests).EnumerateFiles("*.csv"),active);
+    }
+    void IndexManifests(IEnumerable<FileInfo> manifests,HashSet<string> active)
+    {
+        foreach(var csv in manifests)
         {
             try
             {
-                var length=csv.Length;
-                if(length==0||indexedLengths.TryGetValue(csv.FullName,out var seen)&&seen==length)continue;
+                // NTFS directory entries can lag while FFmpeg holds its CSV open.
+                // Keep the cheap directory check only for closed sessions.
+                var writing=active.Contains(csv.FullName);
+                var seen=indexedLengths.GetValueOrDefault(csv.FullName);
+                if(!writing && csv.Length==seen)continue;
+                using var stream=new FileStream(csv.FullName,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+                var length=stream.Length;
+                if(length==0||length==seen)continue;
+                byte[]? rows=null;
+                if(writing)
+                {
+                    // FFmpeg appends complete rows to a unique file for each run.
+                    stream.Position=seen<length?seen:0;
+                    rows=new byte[checked((int)(length-stream.Position))];
+                    stream.ReadExactly(rows);
+                    if(rows[^1]!='\n')continue;
+                }
                 var m=JsonSerializer.Deserialize<Manifest>(File.ReadAllText(Path.ChangeExtension(csv.FullName,".json")))!;
                 if(!Path.GetFullPath(m.Csv).Equals(csv.FullName,StringComparison.OrdinalIgnoreCase))continue;
-                using var stream=new FileStream(csv.FullName,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
-                using var reader=new StreamReader(stream);
+                using var reader=new StreamReader(rows is null?stream:new MemoryStream(rows));
                 while(reader.ReadLine() is {} line)
                 {
                     var match=Regex.Match(line,"^(?:\"(?<file>[^\"]+)\"|(?<file>[^,]+)),(?<start>[0-9.]+),(?<end>[0-9.]+)$");if(!match.Success)continue;

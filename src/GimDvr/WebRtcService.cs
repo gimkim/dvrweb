@@ -74,7 +74,10 @@ public sealed class WebRtcService(Store store,MediaService media,Paths paths,ILo
     protected override async Task ExecuteAsync(CancellationToken ct){
         var exe=Path.Combine(Path.GetDirectoryName(paths.Ffmpeg)??"","mediamtx.exe");
         if(!File.Exists(exe)){log.LogWarning("WebRTC gateway binary missing; live playback unavailable");return;}
-        Directory.CreateDirectory(paths.Runtime);var config=Path.Combine(paths.Runtime,"mediamtx.json");
+        // MediaMTX watches its config directory. Keep frequent status-file renames
+        // outside it so that camera heartbeats don't trigger configuration reloads.
+        var directory=Directory.CreateDirectory(Path.Combine(paths.Runtime,"gateway-config"));
+        var config=Path.Combine(directory.FullName,"mediamtx.json");
         await File.WriteAllTextAsync(config,JsonSerializer.Serialize(new{
             logLevel="warn",logDestinations=new[]{"stdout"},udpReadBufferSize=4194304,writeQueueSize=2048,api=true,apiAddress="127.0.0.1:19997",rtsp=true,rtspAddress=$"127.0.0.1:{MediaService.GatewayRtspPort}",rtspTransports=new[]{"tcp"},rtmp=false,hls=false,srt=false,moq=false,
             webrtc=true,webrtcAddress="127.0.0.1:18889",webrtcLocalUDPAddress=":8189",webrtcLocalTCPAddress=":8189",webrtcIPsFromInterfaces=true,webrtcAdditionalHosts=new[]{"gimgim.ddns.net"},

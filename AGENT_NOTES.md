@@ -228,3 +228,5 @@ MotionService offline policy (2026-12-21). The administrator can choose NAS fall
 MotionService supports up to 16 remote jobs with a four-job ceiling on legacy hosts. Revision 2 signals the one-time historical retry. Short or damaged clips still require sufficient samples. See [deployment and verification](worklog/2026-12-21_18-43-03_motion-v2-sampling.md).
 
 2026-12-21 MotionService now shares one YOLOX session across up to 16 concurrent clips. Publish the host and Python files including Detection/shared_detector.py together. See [worklog](worklog/2026-12-21_18-58-38_shared-motion-model.md).
+
+Keep generated MediaMTX config alone under runtime/gateway-config. Atomic status-file renames beside it trigger repeated config loads. Preserve the always-on stream-copy paths. See [CPU investigation and fix](worklog/2026-12-25_10-06-07_isolate-mediamtx-config.md).

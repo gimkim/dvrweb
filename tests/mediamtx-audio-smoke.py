@@ -35,7 +35,10 @@ config = {
     "authInternalUsers": [{"user": "any", "pass": "", "ips": ["127.0.0.1"], "permissions": [{"action": "read", "path": ""}, {"action": "api", "path": ""}, {"action": "publish", "path": "~^camera-[0-9]+$"}]}],
     "paths": {"~^camera-[0-9]+$": {}},
 }
-(root / "config.json").write_text(json.dumps(config))
+config_dir = root / "gateway-config"
+config_dir.mkdir()
+config_file = config_dir / "mediamtx.json"
+config_file.write_text(json.dumps(config))
 
 
 def request(url, method="GET", body=None, content_type="application/json"):
@@ -62,7 +65,7 @@ def offer():
 
 
 log = open(root / "gateway.log", "w")
-gateway = subprocess.Popen([str(gateway_root / "mediamtx.exe"), str((root / "config.json").resolve())], stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
+gateway = subprocess.Popen([str(gateway_root / "mediamtx.exe"), str(config_file.resolve())], stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
 sources, sessions = [], []
 try:
     for _ in range(60):
@@ -75,6 +78,17 @@ try:
     else:
         raise RuntimeError("Gateway did not start")
     print("PASS isolated pinned MediaMTX starts with loopback-only signaling/control", flush=True)
+    # An in-memory change would be lost if sibling status writes reload the file.
+    with request(api + "/v3/config/global/patch", "PATCH", b'{"logLevel":"info"}') as response:
+        assert response.status in (200, 204)
+    for _ in range(8):
+        temp = root / "camera.json.tmp"
+        temp.write_text("{}")
+        temp.replace(root / "camera.json")
+        time.sleep(.15)
+    with request(api + "/v3/config/global/get") as response:
+        assert json.load(response)["logLevel"] == "info"
+    print("PASS status writes outside the gateway directory do not reload configuration", flush=True)
     for name, audio in [("camera-1", True), ("camera-2", False)]:
         fixture = root / (name + ".mkv")
         args = [ffmpeg, "-hide_banner", "-loglevel", "warning", "-re", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=15"]

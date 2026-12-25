@@ -244,3 +244,10 @@
 - [2026-12-21_18-58-38_shared-motion-model.md](2026-12-21_18-58-38_shared-motion-model.md) — Shared GPU inference for concurrent MotionService jobs.
 
 - [2026-12-21_19-15-27_verify-git-publish.md](2026-12-21_19-15-27_verify-git-publish.md) — Verified shared model commits on GitHub.
+- [2026-12-22_14-13-14_camera-connectivity.md](2026-12-22_14-13-14_camera-connectivity.md) — three unavailable camera streams and NAS network evidence.
+- [2026-12-22_14-16-23_camera-recheck.md](2026-12-22_14-16-23_camera-recheck.md) — Garage stream and recordings recovered, two cameras still unavailable.
+- [2026-12-22_14-23-57_front-side-recovery.md](2026-12-22_14-23-57_front-side-recovery.md) — Front door and Side live streams and finalized recordings confirmed.
+- [2026-12-23_00-10-44_active-manifest-index.md](2026-12-23_00-10-44_active-manifest-index.md) — active FFmpeg manifest indexing and recovery of missing recordings.
+- [2026-12-25_09-58-14_mediamtx-cpu.md](2026-12-25_09-58-14_mediamtx-cpu.md) — MediaMTX CPU while no viewers are connected.
+- [2026-12-25_10-06-07_isolate-mediamtx-config.md](2026-12-25_10-06-07_isolate-mediamtx-config.md) — isolate MediaMTX config from camera status updates.
+- [2026-12-25_10-19-24_publish-recorder-gateway.md](2026-12-25_10-19-24_publish-recorder-gateway.md) — publish recording and gateway fixes alongside upstream MotionService changes.
